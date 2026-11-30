@@ -16,8 +16,8 @@ from typing import Callable, Dict, Mapping, Tuple
 
 import pandas as pd
 
-from trade.features.compute.context import FeatureContext
-from trade.features.themes import FeatureTheme
+from trade.datamanager.feature.compute.context import FeatureContext
+from trade.datamanager.feature.themes import FeatureTheme
 
 ComputeFn = Callable[[FeatureContext], pd.Series]
 
@@ -60,24 +60,36 @@ FAMILIES_LOADED: bool = False
 BASE_ASSET_FEATURE_SET = [
     ## Asset-level starter pack
     "ret_vol_adj_20d",
-    "close_vs_sma_200",
+    "close_vs_sma_vol_adj_200",
     "above_sma_200",
     "adx_20d",
     "kaufman_er_20d",
-    "aroon_oscillator_20d",
-    "realized_vol_20d",
+    ## aroon_oscillator_20d soft-retired (redundant with momentum / range)
+    "realized_vol_20d_pctile_252",
     "vol_ratio_20d_vs_126d",
-    "atr_20d_pct",
+    "atr_20d_pctile_252",
     "range_position_20d",
     "relative_volume_20d",
     "drawdown_from_252d_high",
     "asset_spy_relative_momentum_vol_adj_20d",
-    "p_down_given_down_10d_126d",
+    "down_day_frac_10d",
+    "downside_persistence_126d",
 ]
 
 BASE_MARKET_FEATURE_SET = [
     "spy_above_sma_200",
+    "spy_close_vs_sma_vol_adj_200",
     "spy_ret_vol_adj_20d",
+    "spy_down_day_frac_10d",
+    "spy_downside_persistence_126d",
+    "spy_realized_vol_20d_pctile_252",
+    "spy_atr_20d_pctile_252",
+    "spy_vol_ratio_20d_vs_126d",
+    "spy_drawdown_from_252d_high",
+    "spy_range_position_20d",
+    "spy_relative_volume_20d",
+    "spy_adx_20d",
+    "spy_kaufman_er_20d",
     "vix_level",
     "vix_pctile_252",
     "vix_vs_vix3m",
@@ -96,5 +108,5 @@ BASE_MARKET_FEATURE_SET = [
     "dbc_spy_relative_momentum_vol_adj_20d",
     ## Dollar regime
     "uup_ret_vol_adj_20d",
-    "uup_close_vs_sma_200",
+    "uup_close_vs_sma_vol_adj_200",
 ]

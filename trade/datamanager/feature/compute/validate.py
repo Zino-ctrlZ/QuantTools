@@ -12,9 +12,9 @@ from __future__ import annotations
 from collections import Counter
 from typing import Iterable, List, Optional, Sequence, Set
 
-from trade.features.compute.specs import FEATURE_SPECS, Feature
-from trade.features.compute.symbols import FRED_IV_SERIES, MARKET_SYMBOLS
-from trade.features.themes import FEATURE_THEMES, FeatureTheme, map_features_to_themes
+from trade.datamanager.feature.compute.specs import FEATURE_SPECS, Feature
+from trade.datamanager.feature.compute.symbols import FRED_IV_SERIES, MARKET_SYMBOLS
+from trade.datamanager.feature.themes import FEATURE_THEMES, FeatureTheme, map_features_to_themes
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger(__name__)

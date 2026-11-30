@@ -6,14 +6,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from trade.features.catalog import get_spec, list_features, resolve_features
-from trade.features.compute.specs import BASE_ASSET_FEATURE_SET, BASE_MARKET_FEATURE_SET
-from trade.features.compute.transforms import (
+from trade.datamanager.feature.catalog import get_spec, list_features, resolve_features
+from trade.datamanager.feature.compute.specs import BASE_ASSET_FEATURE_SET, BASE_MARKET_FEATURE_SET
+from trade.datamanager.feature.compute.transforms import (
+    annualized_realized_vol,
+    close_vs_sma_vol_adj,
+    down_day_fraction,
     relative_momentum,
     vol_adjusted_relative_momentum,
     vol_adjusted_return,
 )
-from trade.features.themes import FeatureTheme
+from trade.datamanager.feature.themes import FeatureTheme
 
 
 def _price_path(start: float, shocks: np.ndarray) -> pd.Series:
@@ -151,3 +154,58 @@ def test_ret_vol_adj_features_in_base_packs_raw_kept() -> None:
     assert "uup_ret_vol_adj_20d" in BASE_MARKET_FEATURE_SET
     assert "uup_ret_20d" not in BASE_MARKET_FEATURE_SET
     assert not get_spec("uup_ret_20d").deprecated
+
+
+def test_down_day_fraction_excludes_nan_returns() -> None:
+    """NaN returns stay NaN in the mask so rolling.mean does not treat them as up days."""
+    idx = pd.bdate_range("2020-01-01", periods=12)
+    ## Flat path with one missing close: pct_change is NaN on that bar and the next.
+    close = pd.Series(
+        [100.0, 101.0, 100.0, np.nan, 99.0, 98.0, 99.0, 98.0, 97.0, 96.0, 95.0, 94.0],
+        index=idx,
+    )
+    out = down_day_fraction(close, window=5)
+    returns = close.pct_change(fill_method=None)
+    down = (returns < 0).astype(float).where(returns.notna())
+    expected = down.rolling(5).mean()
+    pd.testing.assert_series_equal(out, expected, check_names=False)
+    ## Gap bar itself must not contribute a False/0 "up" observation.
+    assert np.isnan(down.loc[idx[3]])
+
+
+def test_down_day_and_spy_sma_in_base_packs() -> None:
+    """Starter packs include down-day fraction and vol-adj close-vs-SMA."""
+    assert "down_day_frac_10d" in BASE_ASSET_FEATURE_SET
+    assert get_spec("down_day_frac_10d").formula_id == "asset_down_day_frac_v2"
+
+    assert "spy_down_day_frac_10d" in BASE_MARKET_FEATURE_SET
+    assert get_spec("spy_down_day_frac_10d").formula_id == "down_day_frac_v2"
+
+
+def test_close_vs_sma_vol_adj_matches_hand_formula() -> None:
+    """Vol-adj close-vs-SMA equals raw distance over annualized 126d vol."""
+    rng = np.random.default_rng(3)
+    close = _price_path(100.0, rng.normal(0.05, 1.0, size=300))
+    got = close_vs_sma_vol_adj(close, sma_window=200, vol_window=126)
+    raw = close / close.rolling(200).mean() - 1.0
+    vol = annualized_realized_vol(close, 126)
+    expected = raw / vol.replace(0, np.nan)
+    pd.testing.assert_series_equal(got, expected, check_names=False)
+
+
+def test_close_vs_sma_vol_adj_in_base_packs_raw_kept() -> None:
+    """Base packs use vol-adj close-vs-SMA; raw names stay registered."""
+    assert "close_vs_sma_vol_adj_200" in BASE_ASSET_FEATURE_SET
+    assert "close_vs_sma_200" not in BASE_ASSET_FEATURE_SET
+    assert not get_spec("close_vs_sma_200").deprecated
+    assert get_spec("close_vs_sma_vol_adj_200").formula_id == "asset_close_vs_sma_vol_adj_v1"
+    assert get_spec("close_vs_sma_vol_adj_200").params.get("vol_window") == 126
+
+    assert "spy_close_vs_sma_vol_adj_200" in BASE_MARKET_FEATURE_SET
+    assert "spy_close_vs_sma_200" not in BASE_MARKET_FEATURE_SET
+    assert not get_spec("spy_close_vs_sma_200").deprecated
+    assert get_spec("spy_close_vs_sma_vol_adj_200").params.get("vol_window") == 126
+
+    assert "uup_close_vs_sma_vol_adj_200" in BASE_MARKET_FEATURE_SET
+    assert "uup_close_vs_sma_200" not in BASE_MARKET_FEATURE_SET
+    assert not get_spec("uup_close_vs_sma_200").deprecated

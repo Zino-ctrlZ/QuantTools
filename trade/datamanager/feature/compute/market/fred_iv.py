@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.registry import feature
-from trade.features.compute.transforms import rolling_pctile, rolling_zscore
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import rolling_pctile, rolling_zscore
 
 
 @feature(scope="market", formula_id="iv_level_v1", inputs=("EEM_IV",))

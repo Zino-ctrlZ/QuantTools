@@ -3,7 +3,7 @@
 Prefer importing from ``symbols`` / ``definitions`` / family modules in new code.
 """
 
-from trade.features.compute.definitions import (
+from trade.datamanager.feature.compute.definitions import (
     ASSET_IV_RVOL_FEATURES,
     ASSET_SETUP_FEATURES,
     CHINA_MARKET_FEATURES,
@@ -13,7 +13,7 @@ from trade.features.compute.definitions import (
     MARKET_SETUP_FEATURES,
     SPY_MOMENTUM_QUALITY_FEATURES,
 )
-from trade.features.compute.symbols import (
+from trade.datamanager.feature.compute.symbols import (
     FRED_IV_SERIES,
     HISTORY_START,
     IV_MAX_STALENESS_DAYS,

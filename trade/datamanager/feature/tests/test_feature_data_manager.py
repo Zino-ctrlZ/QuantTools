@@ -6,16 +6,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from trade.features.catalog import get_spec, list_features, resolve_features
-from trade.features.compute.definitions import (
+from trade.datamanager.feature.catalog import get_spec, list_features, resolve_features
+from trade.datamanager.feature.compute.definitions import (
     ASSET_IV_RVOL_FEATURES,
     ASSET_SETUP_FEATURES,
     MARKET_SETUP_FEATURES,
 )
-from trade.features.keys import CUSTOM_BARS_TAG, feature_cache_key
-from trade.features.manager import FeatureDataManager, reset_feature_data_manager
-from trade.features.result import FeatureResult
-from trade.features.themes import FeatureTheme
+from trade.datamanager.feature.keys import CUSTOM_BARS_TAG, feature_cache_key
+from trade.datamanager.feature.manager import FeatureDataManager, reset_feature_data_manager
+from trade.datamanager.feature.result import FeatureResult
+from trade.datamanager.feature.themes import FeatureTheme
 
 
 @pytest.fixture(autouse=True)
@@ -54,8 +54,8 @@ def test_catalog_market_features_registered():
 
 def test_registry_validation_passes_and_theme_lookup_is_strict():
     """Load-time validator is clean; unlisted names no longer default to unmapped."""
-    from trade.features.compute.validate import validate_registry
-    from trade.features.themes import map_features_to_themes
+    from trade.datamanager.feature.compute.validate import validate_registry
+    from trade.datamanager.feature.themes import map_features_to_themes
 
     validate_registry()
     with pytest.raises(KeyError, match="FEATURE_THEMES"):
@@ -89,8 +89,8 @@ def test_deprecated_theme_bucket_exists_and_defaults_exclude_flagged():
     """Deprecated theme is wired; soft-retired names drop out of defaults."""
     from dataclasses import replace
 
-    from trade.features.compute.specs import FEATURE_SPECS
-    from trade.features.compute.validate import validate_registry
+    from trade.datamanager.feature.compute.specs import FEATURE_SPECS
+    from trade.datamanager.feature.compute.validate import validate_registry
 
     assert FeatureTheme.DEPRECATED.value in {
         theme.value for theme in FeatureTheme
@@ -117,8 +117,8 @@ def test_deprecated_flag_must_match_theme_at_validation():
     """Validator rejects deprecated=True when the theme is not deprecated."""
     from dataclasses import replace
 
-    from trade.features.compute.specs import FEATURE_SPECS
-    from trade.features.compute.validate import validate_feature
+    from trade.datamanager.feature.compute.specs import FEATURE_SPECS
+    from trade.datamanager.feature.compute.validate import validate_feature
 
     original = FEATURE_SPECS["spy_ret_20d"]
     bad = replace(original, deprecated=True)

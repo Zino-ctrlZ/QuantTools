@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from trade.features.compute.registry import feature
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import close_vs_sma_vol_adj
 
 
 @feature(scope="asset", formula_id="asset_close_vs_sma_v1", inputs=("close",), sma_window=50)
@@ -18,6 +19,18 @@ def close_vs_sma_50(ctx) -> pd.Series:
 def close_vs_sma_200(ctx) -> pd.Series:
     close = ctx.asset_close()
     return close / close.rolling(200).mean() - 1.0
+
+
+@feature(
+    scope="asset",
+    formula_id="asset_close_vs_sma_vol_adj_v1",
+    inputs=("close",),
+    sma_window=200,
+    vol_window=126,
+)
+def close_vs_sma_vol_adj_200(ctx) -> pd.Series:
+    """Asset distance to 200d SMA scaled by 126d annualized realized vol."""
+    return close_vs_sma_vol_adj(ctx.asset_close(), sma_window=200, vol_window=126)
 
 
 @feature(scope="asset", formula_id="asset_above_sma_v1", inputs=("close",), sma_window=200)

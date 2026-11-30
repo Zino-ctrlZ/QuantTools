@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.registry import feature
-from trade.features.compute.transforms import (
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import (
     ratio_zscore,
     relative_momentum,
     vol_adjusted_relative_momentum,

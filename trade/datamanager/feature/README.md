@@ -1,4 +1,4 @@
-# `trade.features`
+# `trade.datamanager.feature`
 
 Named research features with process L1 memory and CustomCache L2 persistence, orchestrated by `FeatureDataManager`.
 
@@ -16,7 +16,7 @@ get_features_from_ohlcv(t, ohlcv) # caller bars → L1 only (bars=custom)
 ## Quick use
 
 ```python
-from trade.features import FeatureDataManager, FeatureTheme, list_features_by_theme
+from trade.datamanager.feature import FeatureDataManager, FeatureTheme, list_features_by_theme
 
 mgr = FeatureDataManager()
 
@@ -31,7 +31,7 @@ out = mgr.get_features_for_ticker("AAPL", features=["ret_20d"], index=df.index)
 out = mgr.get_features_from_ohlcv("AAPL", aapl_ohlcv, features=["ret_20d"], index=df.index)
 
 ## Theme helpers
-from trade.features import FEATURE_THEMES, list_features_by_theme
+from trade.datamanager.feature import FEATURE_THEMES, list_features_by_theme
 names = FEATURE_THEMES["equity_market_momentum"]
 names = list_features_by_theme(FeatureTheme.EQUITY_MARKET_MOMENTUM)
 ```
@@ -68,6 +68,42 @@ Trail for any name: **feature name → `FEATURE_SPECS[name]` → function body i
 
 Use the ticker or OHLCV endpoint for non-market features. An explicit `features=` list still wins as a subset.
 
+## Classifying features (regimes)
+
+Continuous features stay as `@feature`. Discrete regimes live in
+`trade.datamanager.feature.classify` and are returned by parallel manager endpoints:
+
+| Continuous | Classifying |
+|---|---|
+| `get_market_features` | `get_market_classifying_features` |
+| `get_features_for_ticker` | `get_classifying_features_for_ticker` |
+| `get_features_from_ohlcv` | `get_classifying_features_from_ohlcv` |
+
+```python
+out = mgr.get_market_classifying_features(features=["vix_vs_vix3m"])
+out.series["vix_vs_vix3m_regime"]  # ints by default
+# as_labels=True → DisplayIntEnum members (str/repr show names)
+# both: series == VixTermStructureRegime.NORMAL_CONTANGO
+```
+
+
+
+
+
+Defaults use the BASE packs ∩ registered classifiers (`base_market` /
+`base_asset` / `base_all`). An explicit name without a classifier raises an
+informative `KeyError`. Regime Series are cached under a separate key that
+embeds both the classifier `formula_id` and the source feature `formula_id`.
+
+**Classifier `formula_id` rule of thumb:** bump it when the meaning of the
+stored integers changes (boundaries, hysteresis, or int↔state mapping).
+Skip the bump when you only rename enum member labels for display.
+
+To add a classifier: add a `DisplayIntEnum` (`NAN=-1`) in `classify/labels.py`, then
+`register_classifier(ClassifierSpec(...))` in `classify/definitions.py`.
+The registry dict lives in `classify/specs.py`; the register helper lives in
+`classify/registry.py`.
+
 ## How to add a new feature
 
 ### 1. Pick scope and family file
@@ -93,7 +129,7 @@ If you need a **new market symbol or IV series**, add it to `compute/symbols.py`
 Function name **is** the public feature name and cache key.
 
 ```python
-from trade.features.compute.registry import feature
+from trade.datamanager.feature.compute.registry import feature
 
 
 @feature(
@@ -136,7 +172,7 @@ Optionally update the legacy notebook views `ASSET_FEATURE_THEMES` / `REGIME_FEA
 ### 5. Smoke-check registration
 
 ```python
-from trade.features import get_spec, list_features, FeatureTheme
+from trade.datamanager.feature import get_spec, list_features, FeatureTheme
 
 spec = get_spec("spy_ret_20d")
 assert spec.scope == "market"
@@ -149,7 +185,7 @@ assert "spy_ret_20d" in list_features("market")
 Unit tests seed inputs so vendors are not hit:
 
 ```python
-from trade.features import FeatureDataManager
+from trade.datamanager.feature import FeatureDataManager
 
 mgr = FeatureDataManager()
 mgr.inputs.seed_ohlc({"SPY": spy_ohlc_frame})

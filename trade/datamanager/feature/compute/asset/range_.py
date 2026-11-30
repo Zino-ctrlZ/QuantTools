@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.asset import indicators as ind
-from trade.features.compute.registry import feature
+from trade.datamanager.feature.compute.asset import indicators as ind
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import range_position
 
 
 @feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",))
@@ -18,9 +19,15 @@ def donchian_width_20d(ctx) -> pd.Series:
     return ind._donchian_width_20d(ctx.asset_col("high"), ctx.asset_col("low"), ctx.asset_close())
 
 
-@feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",))
+@feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",), window=20)
 def range_position_20d(ctx) -> pd.Series:
-    return ind._range_position_20d(ctx.asset_col("high"), ctx.asset_col("low"), ctx.asset_close())
+    """Close location inside the 20-day high-low range."""
+    return range_position(
+        ctx.asset_col("high"),
+        ctx.asset_col("low"),
+        ctx.asset_close(),
+        window=20,
+    )
 
 
 @feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",))

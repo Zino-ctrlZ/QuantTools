@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.registry import feature
-from trade.features.compute.transforms import annualized_realized_vol, rolling_pctile, sanitize_ratio
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import annualized_realized_vol, rolling_pctile, sanitize_ratio
 
 
 @feature(scope="market", formula_id="level_v1", inputs=("VIX",))

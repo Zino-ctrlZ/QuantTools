@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.registry import feature
-from trade.features.compute.transforms import (
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import (
     annualized_realized_vol,
+    close_vs_sma_vol_adj,
     sanitize_ratio,
     vol_adjusted_return,
 )
@@ -38,6 +39,18 @@ def uup_ret_60d(ctx) -> pd.Series:
 def uup_close_vs_sma_200(ctx) -> pd.Series:
     close = ctx.close("UUP")
     return sanitize_ratio(close / close.rolling(200).mean() - 1.0)
+
+
+@feature(
+    scope="market",
+    formula_id="close_vs_sma_vol_adj_v1",
+    inputs=("UUP",),
+    sma_window=200,
+    vol_window=126,
+)
+def uup_close_vs_sma_vol_adj_200(ctx) -> pd.Series:
+    """UUP distance to 200d SMA scaled by 126d annualized realized vol."""
+    return close_vs_sma_vol_adj(ctx.close("UUP"), sma_window=200, vol_window=126)
 
 
 @feature(scope="market", formula_id="sma_ratio_slope_v1", inputs=("UUP",), sma_window=50, horizon=20)

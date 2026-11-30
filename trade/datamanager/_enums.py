@@ -73,7 +73,7 @@ class ArtifactType(str, Enum):
     FWD = "forward"
     OPTION_SPOT = "option_spot"
     DATES = "dates"
-    ## Derived research / strategy features (trade.features.FeatureDataManager).
+    ## Derived research / strategy features (trade.datamanager.feature.FeatureDataManager).
     FEATURE = "feature"
 
     # Volatility

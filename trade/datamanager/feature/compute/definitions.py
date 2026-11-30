@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from typing import Tuple
 
-from trade.features.compute.families import load_families
-from trade.features.compute.registry import features_for_scope
-from trade.features.compute.specs import FEATURE_SPECS, Feature
-from trade.features.themes import FeatureTheme
+from trade.datamanager.feature.compute.families import load_families
+from trade.datamanager.feature.compute.registry import features_for_scope
+from trade.datamanager.feature.compute.specs import FEATURE_SPECS, Feature
+from trade.datamanager.feature.themes import FeatureTheme
 
 load_families()
 

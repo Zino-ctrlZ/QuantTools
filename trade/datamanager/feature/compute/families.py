@@ -14,36 +14,36 @@ import importlib
 import sys
 from typing import Tuple
 
-from trade.features.compute import specs as _specs
+from trade.datamanager.feature.compute import specs as _specs
 
 ## Leaf family modules that run ``@feature`` at import time.
 _FAMILY_MODULES: Tuple[str, ...] = (
-    "trade.features.compute.market.china",
-    "trade.features.compute.market.dollar",
-    "trade.features.compute.market.fred_iv",
-    "trade.features.compute.market.ratios",
-    "trade.features.compute.market.spy",
-    "trade.features.compute.market.vix",
-    "trade.features.compute.asset.confirm",
-    "trade.features.compute.asset.downside",
-    "trade.features.compute.asset.gaps",
-    "trade.features.compute.asset.momentum",
-    "trade.features.compute.asset.path",
-    "trade.features.compute.asset.range_",
-    "trade.features.compute.asset.regime",
-    "trade.features.compute.asset.trend",
-    "trade.features.compute.asset.vol",
-    "trade.features.compute.asset.volume",
-    "trade.features.compute.hybrid.iv_rvol",
+    "trade.datamanager.feature.compute.market.china",
+    "trade.datamanager.feature.compute.market.dollar",
+    "trade.datamanager.feature.compute.market.fred_iv",
+    "trade.datamanager.feature.compute.market.ratios",
+    "trade.datamanager.feature.compute.market.spy",
+    "trade.datamanager.feature.compute.market.vix",
+    "trade.datamanager.feature.compute.asset.confirm",
+    "trade.datamanager.feature.compute.asset.downside",
+    "trade.datamanager.feature.compute.asset.gaps",
+    "trade.datamanager.feature.compute.asset.momentum",
+    "trade.datamanager.feature.compute.asset.path",
+    "trade.datamanager.feature.compute.asset.range_",
+    "trade.datamanager.feature.compute.asset.regime",
+    "trade.datamanager.feature.compute.asset.trend",
+    "trade.datamanager.feature.compute.asset.vol",
+    "trade.datamanager.feature.compute.asset.volume",
+    "trade.datamanager.feature.compute.hybrid.iv_rvol",
 )
 
 
 def _import_or_reload_families() -> None:
     """Import family packages; reload leaf modules when specs were wiped."""
     ## Package imports pull leaf modules the first time.
-    from trade.features.compute import asset as _asset  # noqa: F401
-    from trade.features.compute import hybrid as _hybrid  # noqa: F401
-    from trade.features.compute import market as _market  # noqa: F401
+    from trade.datamanager.feature.compute import asset as _asset  # noqa: F401
+    from trade.datamanager.feature.compute import hybrid as _hybrid  # noqa: F401
+    from trade.datamanager.feature.compute import market as _market  # noqa: F401
 
     ## If ``specs`` reloaded empty, cached family modules never re-ran
     ## ``@feature`` — force leaf reloads so registrations rebuild.
@@ -71,7 +71,7 @@ def load_families() -> None:
         return
 
     _import_or_reload_families()
-    from trade.features.compute.validate import validate_registry
+    from trade.datamanager.feature.compute.validate import validate_registry
 
     validate_registry()
     _specs.FAMILIES_LOADED = True

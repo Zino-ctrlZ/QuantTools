@@ -11,6 +11,7 @@ from typing import Dict, Literal, Optional
 import numpy as np
 import pandas as pd
 from trade.backtester_.indicators import create_atr_dataframe
+from trade.datamanager.feature.compute.transforms import range_position, relative_volume
 
 FEATURE_AVAILABILITY: Dict[str, Literal["open", "close"]] = {
     "overnight_gap_1d": "open",
@@ -280,13 +281,12 @@ def _donchian_width_20d(high: pd.Series, low: pd.Series, close: pd.Series) -> pd
 
 
 def _range_position_20d(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
-    """Close location inside the 20-day high-low range."""
-    period = 20
-    highest_high = high.rolling(period, min_periods=period).max()
-    lowest_low = low.rolling(period, min_periods=period).min()
-    range_width = highest_high - lowest_low
-    position = (close - lowest_low) / range_width
-    return _sanitize(position.where(range_width > 0, np.nan))
+    """Close location inside the 20-day high-low range.
+
+    Thin wrapper over ``transforms.range_position`` for callers that still
+    import the indicator helper directly.
+    """
+    return range_position(high, low, close, window=20)
 
 
 def _range_compression_percentile_126d(donchian_width: pd.Series) -> pd.Series:
@@ -301,11 +301,12 @@ def _range_compression_percentile_126d(donchian_width: pd.Series) -> pd.Series:
 
 
 def _relative_volume_20d(volume: pd.Series) -> pd.Series:
-    """Current volume divided by the prior 20-day average (today excluded from benchmark)."""
-    period = 20
-    prior_avg = volume.shift(1).rolling(period, min_periods=period).mean()
-    rel = volume / prior_avg
-    return _sanitize(rel.where(prior_avg > 0, np.nan))
+    """Current volume divided by the prior 20-day average (today excluded).
+
+    Thin wrapper over ``transforms.relative_volume`` for callers that still
+    import the indicator helper directly.
+    """
+    return relative_volume(volume, window=20)
 
 
 def _dollar_volume_20d(close: pd.Series, volume: pd.Series) -> pd.Series:

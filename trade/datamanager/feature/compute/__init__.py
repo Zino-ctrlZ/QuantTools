@@ -1,16 +1,17 @@
 """Feature formula package: family modules + shared transforms / registry."""
 
-from trade.features.compute.definitions import (
+from trade.datamanager.feature.compute.definitions import (
     ASSET_IV_RVOL_FEATURES,
     ASSET_SETUP_FEATURES,
     FEATURE_SPECS,
     Feature,
     MARKET_SETUP_FEATURES,
 )
-from trade.features.compute.families import load_families
-from trade.features.compute.registry import get_feature, iv_keys_for_features, symbols_for_features
-from trade.features.compute.transforms import (
+from trade.datamanager.feature.compute.families import load_families
+from trade.datamanager.feature.compute.registry import get_feature, iv_keys_for_features, symbols_for_features
+from trade.datamanager.feature.compute.transforms import (
     annualized_realized_vol,
+    close_vs_sma_vol_adj,
     efficiency_ratio,
     ratio_zscore,
     relative_momentum,
@@ -29,6 +30,7 @@ __all__ = [
     "Feature",
     "MARKET_SETUP_FEATURES",
     "annualized_realized_vol",
+    "close_vs_sma_vol_adj",
     "efficiency_ratio",
     "get_feature",
     "iv_keys_for_features",

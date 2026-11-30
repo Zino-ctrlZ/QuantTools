@@ -70,6 +70,7 @@ FEATURE_THEMES: Dict[str, List[str]] = {
     FeatureTheme.ASSET_TREND.value: [
         "close_vs_sma_50",
         "close_vs_sma_200",
+        "close_vs_sma_vol_adj_200",
         "above_sma_200",
         "sma_20_slope_20d",
         "sma_50_slope_20d",
@@ -81,14 +82,16 @@ FEATURE_THEMES: Dict[str, List[str]] = {
     ],
     FeatureTheme.ASSET_VOLATILITY.value: [
         "realized_vol_20d",
+        "realized_vol_20d_pctile_252",
         "atr_20d_pct",
+        "atr_20d_pctile_252",
         "vol_ratio_20d_vs_126d",
     ],
     FeatureTheme.ASSET_DOWNSIDE_BEHAVIOR.value: [
         "avg_decline_20d_126d",
         "decline_freq_20d_126d",
         "down_day_frac_10d",
-        "p_down_given_down_10d_126d",
+        "downside_persistence_126d",
     ],
     FeatureTheme.ASSET_TREND_QUALITY.value: [
         "return_to_vol_5d",
@@ -106,7 +109,6 @@ FEATURE_THEMES: Dict[str, List[str]] = {
     ],
     FeatureTheme.ASSET_PATH_STRUCTURE.value: [
         "adx_20d",
-        "aroon_oscillator_20d",
     ],
     FeatureTheme.ASSET_RANGE_STRUCTURE.value: [
         "bollinger_band_width_20d",
@@ -161,10 +163,12 @@ FEATURE_THEMES: Dict[str, List[str]] = {
     FeatureTheme.EQUITY_MARKET_TREND.value: [
         "spy_above_sma_200",
         "spy_close_vs_sma_200",
+        "spy_close_vs_sma_vol_adj_200",
         "spy_sma_20_slope_20d",
         "spy_sma_50_slope_20d",
         "spy_sma_200_slope_20d",
         "spy_drawdown_from_252d_high",
+        "spy_range_position_20d",
     ],
     FeatureTheme.EQUITY_MARKET_TREND_QUALITY.value: [
         "spy_kaufman_er_20d",
@@ -174,10 +178,16 @@ FEATURE_THEMES: Dict[str, List[str]] = {
         "spy_momentum_quality_60d",
         "spy_momentum_quality_120d",
         "spy_return_to_vol_5d",
+        "spy_adx_20d",
     ],
     FeatureTheme.EQUITY_MARKET_VOLATILITY.value: [
         "spy_realized_vol_20d",
+        "spy_realized_vol_20d_pctile_252",
+        "spy_atr_20d_pctile_252",
+        "spy_vol_ratio_20d_vs_126d",
         "spy_down_day_frac_10d",
+        "spy_downside_persistence_126d",
+        "spy_relative_volume_20d",
     ],
     FeatureTheme.EQUITY_MARKET_DEFENSIVE_RISK.value: [
         "xlu_spy_zscore",
@@ -252,6 +262,7 @@ FEATURE_THEMES: Dict[str, List[str]] = {
         "uup_ret_vol_adj_20d",
         "uup_ret_60d",
         "uup_close_vs_sma_200",
+        "uup_close_vs_sma_vol_adj_200",
         "uup_sma_50_slope_20d",
         "uup_realized_vol_20d",
         "uup_drawdown_from_252d_high",
@@ -273,6 +284,11 @@ FEATURE_THEMES: Dict[str, List[str]] = {
         "count_large_20d_declines_126d",
         "rolling_avg_20d_vol_126d",
         "rolling_avg_20d_ret_126d",
+        ## Aroon oscillator (redundant with vol-adj momentum / range position)
+        "aroon_oscillator_20d",
+        ## 10d-lag conditional down probability (replaced by *_downside_persistence_126d)
+        "p_down_given_down_10d_126d",
+        "spy_p_down_given_down_10d_126d",
         ## Asset vs SPY raw relative return (replaced by asset_spy_relative_momentum_vol_adj_20d)
         "asset_vs_spy_ret_60d",
         ## Raw relative momentum (replaced by *_vol_adj_20d)
@@ -324,6 +340,7 @@ ASSET_FEATURE_THEMES: Dict[str, List[str]] = {
     "trend_position": [
         "close_vs_sma_50",
         "close_vs_sma_200",
+        "close_vs_sma_vol_adj_200",
         "above_sma_200",
         "sma_20_slope_20d",
         "sma_50_slope_20d",
@@ -337,7 +354,9 @@ ASSET_FEATURE_THEMES: Dict[str, List[str]] = {
     "asset_volatility": [
         "rvol",
         "realized_vol_20d",
+        "realized_vol_20d_pctile_252",
         "atr_20d_pct",
+        "atr_20d_pctile_252",
         "atr_loss",
         "vol_ratio_20d_vs_126d",
     ],
@@ -345,7 +364,7 @@ ASSET_FEATURE_THEMES: Dict[str, List[str]] = {
         "avg_decline_20d_126d",
         "decline_freq_20d_126d",
         "down_day_frac_10d",
-        "p_down_given_down_10d_126d",
+        "downside_persistence_126d",
     ],
     "trend_quality": [
         "rolling_er_50_126d",
@@ -367,6 +386,7 @@ REGIME_FEATURE_THEMES: Dict[str, List[str]] = {
     "equity_market_trend": [
         "spy_above_sma_200",
         "spy_close_vs_sma_200",
+        "spy_close_vs_sma_vol_adj_200",
         "spy_sma_20_slope_20d",
         "spy_sma_50_slope_20d",
         "spy_sma_200_slope_20d",
@@ -374,6 +394,7 @@ REGIME_FEATURE_THEMES: Dict[str, List[str]] = {
         "spy_ret_vol_adj_20d",
         "spy_ret_60d",
         "spy_ret_120d",
+        "spy_range_position_20d",
     ],
     "equity_market_trend_quality": [
         "spy_kaufman_er_20d",
@@ -383,11 +404,16 @@ REGIME_FEATURE_THEMES: Dict[str, List[str]] = {
         "spy_momentum_quality_60d",
         "spy_momentum_quality_120d",
         "spy_return_to_vol_5d",
+        "spy_adx_20d",
     ],
     "equity_market_volatility": [
         "spy_realized_vol_20d",
+        "spy_realized_vol_20d_pctile_252",
+        "spy_atr_20d_pctile_252",
         "spy_vol_ratio_20d_vs_126d",
         "spy_down_day_frac_10d",
+        "spy_downside_persistence_126d",
+        "spy_relative_volume_20d",
     ],
     "equity_market_defensive_risk": [
         "xlu_spy_zscore",
@@ -466,6 +492,7 @@ REGIME_FEATURE_THEMES: Dict[str, List[str]] = {
         "uup_ret_vol_adj_20d",
         "uup_ret_60d",
         "uup_close_vs_sma_200",
+        "uup_close_vs_sma_vol_adj_200",
         "uup_sma_50_slope_20d",
         "uup_realized_vol_20d",
         "uup_drawdown_from_252d_high",

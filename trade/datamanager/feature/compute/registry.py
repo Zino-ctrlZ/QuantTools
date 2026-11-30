@@ -1,6 +1,6 @@
 """Feature registry: ``@feature`` binds name + metadata + compute callable.
 
-Import family modules (via ``trade.features.compute.families``) so every
+Import family modules (via ``trade.datamanager.feature.compute.families``) so every
 ``@feature`` function registers into ``FEATURE_SPECS`` before callers look up
 names. The durable dict and ``Feature`` type live in ``specs`` so autoreload
 of this module cannot wipe registrations.
@@ -12,14 +12,14 @@ from __future__ import annotations
 
 from typing import Callable, List, Optional, Tuple, Union
 
-from trade.features.compute.specs import (
+from trade.datamanager.feature.compute.specs import (
     BASE_ASSET_FEATURE_SET,
     BASE_MARKET_FEATURE_SET,
     FEATURE_SPECS,
     ComputeFn,
     Feature,
 )
-from trade.features.themes import FeatureTheme, coerce_theme, map_features_to_themes
+from trade.datamanager.feature.themes import FeatureTheme, coerce_theme, map_features_to_themes
 
 
 def feature(
@@ -144,7 +144,7 @@ def features_for_scope(scope: str) -> Tuple[str, ...]:
 
 def symbols_for_features(features: List[str]) -> List[str]:
     """Market close symbols required by ``features`` (excludes close/ohlcv/IV)."""
-    from trade.features.compute.symbols import FRED_IV_SERIES, MARKET_SYMBOLS
+    from trade.datamanager.feature.compute.symbols import FRED_IV_SERIES, MARKET_SYMBOLS
 
     needed = []
     seen = set()
@@ -163,7 +163,7 @@ def symbols_for_features(features: List[str]) -> List[str]:
 
 def iv_keys_for_features(features: List[str]) -> List[str]:
     """FRED IV keys required by ``features``."""
-    from trade.features.compute.symbols import FRED_IV_SERIES
+    from trade.datamanager.feature.compute.symbols import FRED_IV_SERIES
 
     needed = []
     seen = set()

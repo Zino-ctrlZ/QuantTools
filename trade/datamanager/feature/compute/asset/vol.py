@@ -6,9 +6,11 @@ import numpy as np
 import pandas as pd
 
 from trade.backtester_.indicators import create_atr_dataframe
-from trade.features.compute.registry import feature
-from trade.features.compute.transforms import (
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import (
     annualized_realized_vol,
+    drawdown_from_high,
+    rolling_pctile,
     vol_adjusted_relative_momentum,
 )
 
@@ -16,6 +18,18 @@ from trade.features.compute.transforms import (
 @feature(scope="asset", formula_id="asset_realized_vol_v1", inputs=("close",), window=20)
 def realized_vol_20d(ctx) -> pd.Series:
     return annualized_realized_vol(ctx.asset_close(), 20)
+
+
+@feature(
+    scope="asset",
+    formula_id="asset_realized_vol_pctile_v1",
+    inputs=("close",),
+    window=20,
+    lookback=252,
+)
+def realized_vol_20d_pctile_252(ctx) -> pd.Series:
+    """252-day percentile rank of 20d realized volatility."""
+    return rolling_pctile(annualized_realized_vol(ctx.asset_close(), 20), 252)
 
 
 @feature(scope="asset", formula_id="asset_vol_ratio_v1", inputs=("close",), short_window=20, long_window=126)
@@ -32,6 +46,19 @@ def atr_20d_pct(ctx) -> pd.Series:
     return atr / ctx.asset_close()
 
 
+@feature(
+    scope="asset",
+    formula_id="asset_atr_pctile_v1",
+    inputs=("ohlcv",),
+    window=20,
+    lookback=252,
+)
+def atr_20d_pctile_252(ctx) -> pd.Series:
+    """252-day percentile rank of 20d ATR as a fraction of close."""
+    atr_pct = create_atr_dataframe(ctx.ohlcv, length=20)["atr"] / ctx.asset_close()
+    return rolling_pctile(atr_pct, 252)
+
+
 @feature(scope="asset", formula_id="asset_dist_from_high_v1", inputs=("close",), window=60)
 def dist_from_60d_high(ctx) -> pd.Series:
     close = ctx.asset_close()
@@ -40,8 +67,8 @@ def dist_from_60d_high(ctx) -> pd.Series:
 
 @feature(scope="asset", formula_id="asset_drawdown_from_high_v1", inputs=("close",), window=252)
 def drawdown_from_252d_high(ctx) -> pd.Series:
-    close = ctx.asset_close()
-    return close / close.rolling(252).max() - 1.0
+    """Asset close vs 252d rolling high (fractional drawdown, no normalization)."""
+    return drawdown_from_high(ctx.asset_close(), window=252)
 
 
 @feature(

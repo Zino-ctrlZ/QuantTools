@@ -1,6 +1,6 @@
 """Asset feature families (import registers ``@feature`` callables)."""
 
-from trade.features.compute.asset import (
+from trade.datamanager.feature.compute.asset import (
     confirm,
     downside,
     gaps,

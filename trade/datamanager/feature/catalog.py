@@ -9,14 +9,14 @@ from __future__ import annotations
 import warnings
 from typing import Iterable, List, Optional
 
-from trade.features.compute.definitions import (
+from trade.datamanager.feature.compute.definitions import (
     ASSET_IV_RVOL_FEATURES,
     ASSET_SETUP_FEATURES,
     FEATURE_SPECS,
     Feature,
     MARKET_SETUP_FEATURES,
 )
-from trade.features.compute.registry import get_feature, list_features, list_features_by_theme
+from trade.datamanager.feature.compute.registry import get_feature, list_features, list_features_by_theme
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger(__name__)

@@ -16,7 +16,7 @@ from typing import Dict, Mapping, Optional, Tuple, Union
 
 import pandas as pd
 
-from trade.features.compute.symbols import (
+from trade.datamanager.feature.compute.symbols import (
     FRED_IV_SERIES,
     HISTORY_START,
     IV_MAX_STALENESS_DAYS,

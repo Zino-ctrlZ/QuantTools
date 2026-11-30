@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.asset import indicators as ind
-from trade.features.compute.registry import feature
+from trade.datamanager.feature.compute.asset import indicators as ind
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import relative_volume
 
 
-@feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",))
+@feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",), window=20)
 def relative_volume_20d(ctx) -> pd.Series:
-    return ind._relative_volume_20d(ctx.asset_col("volume"))
+    """Current volume vs prior 20-day average (today excluded from benchmark)."""
+    return relative_volume(ctx.asset_col("volume"), window=20)
 
 
 @feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("ohlcv",))

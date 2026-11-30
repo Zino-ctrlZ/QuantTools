@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from trade.features.compute.asset import indicators as ind
-from trade.features.compute.registry import feature
+from trade.datamanager.feature.compute.asset import indicators as ind
+from trade.datamanager.feature.compute.registry import feature
 
 
 @feature(scope="asset", formula_id="asset_ohlcv_v1", inputs=("close",))

@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from trade.features.compute.registry import feature
-from trade.features.compute.transforms import annualized_realized_vol, rolling_zscore, sanitize_ratio
+from trade.datamanager.feature.compute.registry import feature
+from trade.datamanager.feature.compute.transforms import annualized_realized_vol, rolling_zscore, sanitize_ratio
 
 
 @feature(
