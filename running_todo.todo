@@ -1,4 +1,8 @@
 Running Todo:
+    ☐ Create a service for storing data in the database. It saves info in db, and the mac mini picks it up and runs the save process.
+        - Ideally service is related to data manager.
+    ☐ Rename OptionDataConfig to DataConfig
+        - Split each config attribute into its relevant service
     ☐ Long term switch option interest to multiplier of max size: max size = max_cash/option_spot. min_open_interest = set_min_oi if set_min_oi is not None else max_sze * oi_multiplier.
     ☐ Revisit pricing model performance:
         ☐ Add some sort of performance testing tracker to test performance of the pricing model.
