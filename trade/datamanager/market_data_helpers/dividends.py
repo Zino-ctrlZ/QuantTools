@@ -1,29 +1,60 @@
+"""Daily dividend schedule helpers for MarketTimeseries.
+
+Builds sparse vendor ex-dividend prints into a business-day series used by
+``MarketTimeseries`` dividends and dividend-yield factors. The daily grid follows
+the caller request window (not a hard 1999 floor); days before the first observed
+print are explicit zeros so sanitize/cache/cert stay aligned with equity listing
+windows.
+
+Core Functions:
+    resample_dividends_to_daily: Sparse ex-div prints → B-day series for a window.
+    get_div_schedule: Cached vendor dividend schedule (yfinance via OpenBB).
+    get_daily_dividends_timeseries: Schedule + resample clipped to ``[start, end]``.
+
+Caching Strategy:
+    Discrete schedules live in on-disk ``DIVIDEND_CACHE`` with a weekly refresh.
+
+Usage:
+    >>> daily = get_daily_dividends_timeseries("SPY", "1993-01-29", "1998-12-31")
+    >>> assert not daily.empty
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from openbb import obb # noqa
+from typing import Optional, Union
+
+from openbb import obb  # noqa: F401
 import pandas as pd
+
 from trade.optionlib.config.defaults import (
-    OPTION_TIMESERIES_START_DATE,  # noqa
+    OPTION_TIMESERIES_START_DATE,  # noqa: F401
 )
 from trade.helpers.Logging import setup_logger
-from trade.helpers.helper import CustomCache
-from dataclasses import dataclass
+from trade.helpers.helper import CustomCache, ny_now, to_datetime
+from trade.helpers.helper_types import DATE_HINT
 from trade.datamanager.vars import get_dm_gen_path, get_enable_caching
 from trade.optionlib.assets.dividend import infer_frequency, FREQ_MAP
 from trade.datamanager.utils.logging import get_logging_level, register_to_factor_list
 from trade.datamanager.config import OptionDataConfig
-
 from trade.datamanager.utils.date import business_day_grid
-from trade.helpers.helper import to_datetime
 
-logger = setup_logger("trade.datamanager.market_data_helpers.dividends", stream_log_level=get_logging_level())
+logger = setup_logger(
+    "trade.datamanager.market_data_helpers.dividends",
+    stream_log_level=get_logging_level(),
+)
 register_to_factor_list("trade.datamanager.market_data_helpers.dividends")
 
-## Earliest date for the daily dividend B-day grid (pre-IPO / pre-dividend rows are zero).
+## Legacy default when callers omit grid_start (pre-request-window API).
+## New paths should pass the synced equity window explicitly.
 DIVIDEND_DAILY_GRID_START = "1999-01-01"
 
 
 @dataclass
 class SavedDividendsResult:
+    """On-disk dividend schedule payload for ``DIVIDEND_CACHE``."""
+
     symbol: str
     historicals: pd.Series
     resampled_timeseries: pd.Series
@@ -32,69 +63,120 @@ class SavedDividendsResult:
 
 ## Cache has to be in memory. Incase dividends update on another date
 DIVIDEND_CACHE = CustomCache(
-    location=get_dm_gen_path().as_posix(), fname="discrete_dividends_timeseries", clear_on_exit=False, expire_days=365
+    location=get_dm_gen_path().as_posix(),
+    fname="discrete_dividends_timeseries",
+    clear_on_exit=False,
+    expire_days=365,
 )
 
 
-def resample_dividends_to_daily(div_series: pd.Series, buffer: int = 30) -> pd.Series:
-    """Resample dividend series to daily business-day frequency with forward fill.
+def _zero_dividend_grid(grid: pd.DatetimeIndex) -> pd.Series:
+    """Return an all-zero dividend series on ``grid``."""
+    out = pd.Series(0.0, index=grid, name="dividend_amount", dtype=float)
+    out.index.name = "datetime"
+    return out
 
-    Sparse ex-dividend prints are resampled and forward-filled through today (or
-    zero-filled when dividends appear discontinued). The series is then aligned
-    to ``business_day_grid`` from ``DIVIDEND_DAILY_GRID_START``; dates before the
-    first observed dividend are set to zero.
+
+def resample_dividends_to_daily(
+    div_series: pd.Series,
+    buffer: int = 30,
+    *,
+    grid_start: Optional[DATE_HINT] = None,
+    grid_end: Optional[DATE_HINT] = None,
+) -> pd.Series:
+    """Resample sparse ex-dividend prints onto a request-window B-day grid.
+
+    Days before the first observed print are ``0.0``. That keeps sanitize, cache
+    coverage, and certification aligned with equity listing windows (for example
+    SPY from 1993) without a hard 1999 floor.
+
+    When ``grid_start`` / ``grid_end`` are omitted, falls back to
+    ``DIVIDEND_DAILY_GRID_START`` → today for backward compatibility.
 
     Args:
         div_series: Historical dividend amounts indexed by ex-dividend date.
-        buffer: Extra day buffer added to inferred payment cadence for discontinuation check.
+        buffer: Extra day buffer added to inferred payment cadence for the
+            discontinuation check.
+        grid_start: Inclusive B-day grid start. Defaults to
+            ``DIVIDEND_DAILY_GRID_START``.
+        grid_end: Inclusive B-day grid end. Defaults to today (NY).
 
     Returns:
-        Daily dividend amounts on the shared B-day grid.
+        Daily dividend amounts on ``business_day_grid(grid_start, grid_end)``.
+        Empty when the grid has no business days.
+
+    Raises:
+        ValueError: When dividend frequency cannot be inferred for a non-empty
+            schedule that overlaps the grid.
     """
-    freq = infer_frequency(div_series)
+    start_d = to_datetime(
+        grid_start if grid_start is not None else DIVIDEND_DAILY_GRID_START
+    ).date()
+    end_d = to_datetime(grid_end if grid_end is not None else ny_now()).date()
+    grid = pd.DatetimeIndex(business_day_grid(start_d, end_d))
+    if len(grid) == 0:
+        return _zero_dividend_grid(grid)
+
+    cleaned = div_series.dropna().sort_index()
+    if cleaned.empty:
+        logger.info(
+            "Empty dividend schedule; zero-filling B-day grid %s→%s",
+            start_d,
+            end_d,
+        )
+        return _zero_dividend_grid(grid)
+
+    first_div_date = pd.Timestamp(cleaned.index[0]).normalize()
+    last_div_date = pd.Timestamp(cleaned.index[-1]).normalize()
+    ## Entire request window is before the first print — zeros only; no cadence.
+    if pd.Timestamp(grid[-1]).normalize() < first_div_date:
+        logger.info(
+            "Dividend grid %s→%s precedes first print %s; zero-filling",
+            start_d,
+            end_d,
+            first_div_date.date(),
+        )
+        return _zero_dividend_grid(grid)
+
+    freq = infer_frequency(cleaned)
     if freq is None:
         raise ValueError("Could not infer frequency.")
     freq_days = FREQ_MAP[freq] * 30  # Approximate to days
     freq_days += buffer
 
-    ## First, resample to 1b (daily business days)
-    resampled = div_series.resample("1b").ffill()
-
-    ## Next, the resampled is clearly missing last dividends to today or end_date,
-    ## SO we will forward fill the last known dividend to today. But with some rules.
-    ## There are cases where dividends were discontinued, so we will only forward fill if the last known dividend date - today is less than freq_days
-    ## If not we fill with zeros
-    last_div_date = div_series.dropna().index[-1]
-    first_div_date = pd.Timestamp(div_series.dropna().index[0]).normalize()
-    today = datetime.now()
-    days_since_last_div = (today - last_div_date).days
-
-    ## Add additional days to ffill into
-    resampled = resampled.reindex(pd.date_range(start=resampled.index[0], end=today, freq="1b"))
+    ## Resample sparse prints to business days, then extend through as-of today
+    ## so discontinuation uses the same policy as the legacy 1999→today path.
+    resampled = cleaned.resample("1b").ffill()
+    today = ny_now().replace(tzinfo=None)
+    today_ts = pd.Timestamp(today).normalize()
+    extend_end = max(today_ts, pd.Timestamp(end_d))
+    resampled = resampled.reindex(
+        pd.date_range(start=resampled.index[0], end=extend_end, freq="1b")
+    )
+    days_since_last_div = (today_ts - last_div_date).days
     dividends_discontinued = days_since_last_div > freq_days
     if dividends_discontinued:
         logger.info("Filling with zeros as dividends seem to be discontinued.")
-        resampled.loc[last_div_date + timedelta(days=1) : today] = 0.0
+        resampled.loc[last_div_date + timedelta(days=1) : extend_end] = 0.0
     else:
         resampled = resampled.ffill()
 
-    ## Align to shared B-day grid from 1999; pre-first-dividend dates are zero.
-    grid = pd.DatetimeIndex(
-        business_day_grid(DIVIDEND_DAILY_GRID_START, to_datetime(today).date())
-    )
+    ## Align to the caller window; pre-first-dividend dates stay zero.
     resampled = resampled.reindex(grid)
     prior_mask = resampled.index.normalize() < first_div_date
     resampled.loc[prior_mask] = 0.0
 
     if dividends_discontinued:
-        after_last_mask = resampled.index.normalize() > pd.Timestamp(last_div_date).normalize()
+        after_last_mask = resampled.index.normalize() > last_div_date
         resampled.loc[after_last_mask] = resampled.loc[after_last_mask].fillna(0.0)
     else:
         resampled = resampled.ffill()
 
     resampled.loc[prior_mask] = 0.0
+    ## Any residual holes inside the window (e.g. listing before first print) → 0.
+    resampled = resampled.fillna(0.0)
 
-    resampled.index = pd.to_datetime(resampled.index, format="%Y-%m-%d")
+    resampled.index = pd.to_datetime(resampled.index)
     resampled.name = "dividend_amount"
     resampled.index.name = "datetime"
     resampled.sort_index(inplace=True)
@@ -103,16 +185,18 @@ def resample_dividends_to_daily(div_series: pd.Series, buffer: int = 30) -> pd.S
 
 def get_div_schedule(
     ticker: str,
-    filter_specials: bool = None,
+    filter_specials: Optional[bool] = None,
 ) -> pd.Series:
-    """
-    Fetch the dividend schedule for a given ticker.
-    If the ticker is not in the cache, it fetches the data from yfinance and caches it.
-    If the ticker is in the cache, it retrieves the data from the cache.
-    If filter_specials is True, it filters out dividends >= 7.5.
-    Returns a DataFrame with the dividend schedule.
-    """
+    """Fetch the dividend schedule for a ticker (cached, weekly refresh).
 
+    Args:
+        ticker: Equity ticker.
+        filter_specials: When True, drop amounts ``>= 7.5``. Defaults to
+            ``OptionDataConfig().filter_out_special_dividends``.
+
+    Returns:
+        Dividend amounts indexed by ex-dividend date, sorted ascending.
+    """
     ## We're going to use a multi-level dividend retrieval. CustomCache is on disk cache
     ## 1. We first check if the symbol is in the on disk DIVIDEND_CACHE
     ## 2. If not, we fetch from yfinance via openbb and store in DIVIDEND_CACHE and save with last_updated
@@ -120,13 +204,14 @@ def get_div_schedule(
     ##    We will use a weekly update policy to refresh dividends
     ## 4. Return the dividend schedule DataFrame
 
-    # Check if ticker is in cache
     if filter_specials is None:
         filter_specials = OptionDataConfig().filter_out_special_dividends
 
     def _fetch_from_source() -> SavedDividendsResult:
         try:
-            div_history = obb.equity.fundamental.dividends(symbol=ticker, provider="yfinance").to_df()
+            div_history = obb.equity.fundamental.dividends(
+                symbol=ticker, provider="yfinance"
+            ).to_df()
             div_history.set_index("ex_dividend_date", inplace=True)
             div_history["amount"] = div_history["amount"].astype(float)
             div_history.index = pd.to_datetime(div_history.index)
@@ -136,9 +221,12 @@ def get_div_schedule(
                 resampled_timeseries=None,
                 last_updated=datetime.now(),
             )
-        except Exception as e:  # noqa
+        except Exception:  # noqa: BLE001 — vendor miss → synthetic zero schedule
             div_history = pd.DataFrame(
-                {"amount": [0]}, index=pd.bdate_range(start="2001-01-01", end=datetime.now(), freq="1Q")
+                {"amount": [0]},
+                index=pd.bdate_range(
+                    start="2001-01-01", end=datetime.now(), freq="1Q"
+                ),
             )
             return SavedDividendsResult(
                 symbol=ticker,
@@ -153,31 +241,45 @@ def get_div_schedule(
     elif key not in DIVIDEND_CACHE:
         dividends_data = _fetch_from_source()
         DIVIDEND_CACHE[key] = dividends_data
-
     else:
-        logger.info(f"Ticker {ticker} found in dividend cache.")
+        logger.info("Ticker %s found in dividend cache.", ticker)
         dividends_data: SavedDividendsResult = DIVIDEND_CACHE[key]
-        # Check if we need to refresh (if last_updated > 7 days)
         if (datetime.now() - dividends_data.last_updated).days > 7:
             del DIVIDEND_CACHE[key]
             return get_div_schedule(ticker, filter_specials=filter_specials)
 
-    # Filter out dividends >= 7.5
     if filter_specials:
-        dividends_data.historicals = dividends_data.historicals[dividends_data.historicals < 7.5]
+        dividends_data.historicals = dividends_data.historicals[
+            dividends_data.historicals < 7.5
+        ]
 
     return dividends_data.historicals.sort_index()
 
 
-def get_daily_dividends_timeseries(ticker, start, end):
-    """
-    Get daily resampled dividend timeseries for a given ticker between start and end dates.
-    This function retrieves the dividend schedule, resamples it to daily frequency, and filters it to the specified date range.
-    Returns a pd.Series with daily dividend amounts.
-    """
+def get_daily_dividends_timeseries(
+    ticker: str,
+    start: Union[DATE_HINT, str],
+    end: Union[DATE_HINT, str],
+) -> pd.Series:
+    """Return daily dividends for ``ticker`` on ``[start, end]``.
 
-    # Else we fallthrough to refetching the schedule
+    Builds the B-day grid from the request window and zero-fills before the first
+    observed print, so early equity windows (pre-1999) are never empty after
+    sanitize.
+
+    Args:
+        ticker: Equity ticker.
+        start: Inclusive window start.
+        end: Inclusive window end.
+
+    Returns:
+        Daily dividend amounts indexed by business day (may be all zeros).
+    """
     div_series = get_div_schedule(ticker)
-    daily_div_series = resample_dividends_to_daily(div_series)
-    daily_div_series = daily_div_series[start:end]
-    return daily_div_series
+    daily_div_series = resample_dividends_to_daily(
+        div_series,
+        grid_start=start,
+        grid_end=end,
+    )
+    ## Grid already matches the window; keep label-based clip for safety.
+    return daily_div_series[start:end]
