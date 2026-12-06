@@ -170,6 +170,7 @@ thoughts_log.md
 
 # Caches
 .cache/
+.gen_cache/
 .riskmanager_cache/
 
 
