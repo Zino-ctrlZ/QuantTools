@@ -177,9 +177,6 @@ thoughts_log.md
 .scheduling
 
 # Others
-## Only relevant for me since I do the scheduling
-module_test/raw_code/DataManagers/scheduler/   
-module_test/raw_code/DataManagers/requests_json/
 setup_process/
 
 ## Must be unique for each user

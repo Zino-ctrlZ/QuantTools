@@ -17,6 +17,8 @@ Key Components
     - ForwardDataManager: Forward price computation using cost-of-carry models
     - VolDataManager: Implied volatility calculation (BSM, Binomial)
     - GreekDataManager: Option sensitivities (delta, gamma, vega, theta, rho)
+    - FeatureDataManager (``trade.datamanager.feature``): named research
+      features and regime classifiers with L1/L2 cache
 
 **Unified Interfaces:**
     - TimeseriesDataManager: Consistent API across all managers (rt, get_at_time, get_timeseries)
