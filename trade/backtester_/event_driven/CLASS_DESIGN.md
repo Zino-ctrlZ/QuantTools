@@ -1,7 +1,8 @@
 # `event_driven` — Class Design
 
 > Living, high-level class plan for `trade/backtester_/event_driven/`.
-> Last updated: 2026-11-01 · Status: design only, no code yet.
+> Last updated: 2026-12-06 · Status: design only, no code yet.
+> Stakeholder note: this package is an event-driven backtester, not a Simulator replacement.
 >
 > Companion: detailed redesign notes in [`PLAN.md`](PLAN.md). When the two disagree, this file's settled choices win until `PLAN.md` is updated to match.
 
@@ -27,7 +28,7 @@ Long-only: an order with direction `SHORT` fails for every product. A signal of 
 | Review timing | Analyze at today's close; execute the next trading day |
 | Legacy sizers | Not in the first build; revisit later |
 | Corporate unsupported events | Close the position at the last price and record why |
-| Type tooling | Whatever this repo already uses |
+| Type tooling | **mypy** strict on this package (required); runtime validation mixins as well |
 | Corporate date meaning and dividend cash timing | Decide later |
 | Data loading | Done inside the backtester. Built-in loaders cover stocks and options. Users can register a custom data loader |
 

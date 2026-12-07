@@ -1,0 +1,1326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>event_driven rebuild · thin slices</title>
+  <style>
+:root {
+  --paper: #f4efe6;
+  --ink: #161410;
+  --muted: #5c564c;
+  --rule: #d4cbb8;
+  --card: #fffaf2;
+  --chosen: #0f5f4c;
+  --chosen-soft: #d7eee6;
+  --reject: #8a3226;
+  --reject-soft: #f3ddd8;
+  --accent: #c2410c;
+  --link: #1f4e79;
+  --bind: #245b8a;
+  --skip: #9a9284;
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sans: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 4.5rem;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.5 var(--sans);
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+  top: 0;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 0.5rem 1rem;
+}
+.skip:focus { left: 0; }
+
+code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  background: rgba(22, 20, 16, 0.06);
+  padding: 0.08em 0.28em;
+}
+
+.mast {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 3.5rem 1.5rem 1.5rem;
+}
+
+.kicker {
+  margin: 0 0 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.mast h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(1.8rem, 4vw, 2.7rem);
+  line-height: 1.15;
+  max-width: 24ch;
+  font-weight: 650;
+}
+
+.lede {
+  max-width: 62ch;
+  color: var(--muted);
+  margin: 0 0 1.5rem;
+}
+
+.verdict-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.verdict-pills li {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--rule);
+  font-size: 0.85rem;
+}
+
+.verdict-pills .ok {
+  background: var(--chosen);
+  color: #f4faf7;
+  border-color: var(--chosen);
+}
+
+.verdict-pills .no {
+  color: var(--reject);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.verdict-pills .open {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.glossary {
+  max-width: 72rem;
+  margin: 0 auto 1.5rem;
+  padding: 0 1.5rem;
+}
+
+.glossary details {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  padding: 0.85rem 1.1rem;
+}
+
+.glossary summary {
+  cursor: pointer;
+  font-weight: 650;
+  font-size: 0.95rem;
+}
+
+.glossary dl {
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  gap: 0.45rem 1rem;
+  margin: 0.9rem 0 0;
+  font-size: 0.88rem;
+}
+
+.glossary dt {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--bind);
+  margin: 0;
+}
+
+.glossary dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+.toc {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  background: color-mix(in srgb, var(--paper) 92%, white);
+  border-block: 1px solid var(--rule);
+  padding: 0.55rem 1.5rem;
+}
+
+.toc a {
+  flex: none;
+  color: var(--ink);
+  text-decoration: none;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.toc a:hover,
+.toc a[aria-current="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 1.5rem 4rem;
+}
+
+.section {
+  padding: 3.25rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.section-head {
+  display: grid;
+  grid-template-columns: 3.5rem 1fr;
+  gap: 1rem;
+  margin-bottom: 1.75rem;
+  align-items: start;
+}
+
+.num {
+  margin: 0;
+  font-family: var(--mono);
+  color: var(--accent);
+  font-size: 0.95rem;
+}
+
+.section-head h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.55rem;
+  line-height: 1.2;
+}
+
+.section-head p {
+  margin: 0;
+  color: var(--muted);
+  max-width: 70ch;
+}
+
+.decision-grid,
+.reject-grid,
+.split,
+.artifact-layout {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.decision-grid { grid-template-columns: repeat(3, 1fr); }
+.split,
+.artifact-layout { grid-template-columns: 1fr 1fr; }
+
+.callout,
+.artifact,
+.reject,
+.pipeline-panel,
+.q-card {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  padding: 1.1rem 1.2rem;
+}
+
+.callout.chosen { border-top: 3px solid var(--chosen); }
+.reject { border-top: 3px solid var(--reject); }
+.q-card { border-top: 3px solid var(--accent); }
+
+.callout h3,
+.artifact h3,
+.reject h3,
+.q-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.callout p,
+.reject p,
+.q-card p,
+.artifact p { margin: 0 0 0.75rem; color: var(--muted); }
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  color: var(--ink) !important;
+}
+.metric strong { font-size: 1.35rem; }
+.metric span { color: var(--muted); font-size: 0.85rem; }
+
+.hero-figure,
+figure { margin: 1.5rem 0 0; }
+
+figcaption {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-bottom: 0.6rem;
+}
+
+.diagram {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  min-height: 12rem;
+  overflow: auto;
+}
+
+.diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.arch-detail {
+  margin-top: 0.75rem;
+  padding: 0.9rem 1rem;
+  background: var(--chosen-soft);
+  border: 1px solid var(--chosen);
+}
+
+.arch-detail h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+.arch-detail p { margin: 0; color: var(--muted); }
+
+.node-hit { cursor: pointer; }
+.node-hit:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+
+.pipeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.pipeline-controls button,
+.filter-bar button {
+  font: inherit;
+  border: 1px solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+}
+
+.pipeline-controls button:hover,
+.filter-bar button:hover { background: var(--ink); color: var(--paper); }
+.pipeline-controls button:disabled { opacity: 0.35; cursor: default; }
+
+.pipe-label {
+  margin: 0;
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+
+.pipeline-track {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.pipe-step {
+  border: 1px solid var(--rule);
+  background: var(--card);
+  padding: 0.55rem 0.5rem;
+  font: 0.72rem/1.25 var(--sans);
+  color: inherit;
+  text-align: center;
+  min-height: 3.6rem;
+  cursor: pointer;
+}
+
+.pipe-step[aria-current="step"] {
+  background: var(--chosen);
+  color: #f4faf7;
+  border-color: var(--chosen);
+}
+
+.pipe-step.gate {
+  border-color: var(--accent);
+}
+
+.keep-drop {
+  list-style: none;
+  margin: 0.8rem 0 0;
+  padding: 0;
+}
+
+.keep-drop li {
+  display: grid;
+  grid-template-columns: 4.2rem 1fr;
+  gap: 0.6rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--rule);
+  font-size: 0.9rem;
+}
+
+.keep-drop .tag {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  align-self: start;
+  padding-top: 0.15rem;
+}
+
+.keep { --t: var(--chosen); }
+.drop { --t: var(--reject); color: var(--muted); }
+.keep .tag { color: var(--chosen); }
+.drop .tag { color: var(--reject); }
+
+.bars { display: flex; flex-direction: column; gap: 0.55rem; }
+
+.bar-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, 38%) 1fr 2.5rem;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.82rem;
+}
+.bar-row span:last-child { font-family: var(--mono); text-align: right; }
+.bar-track { background: #e8e0d2; height: 0.7rem; }
+.bar-fill { height: 100%; background: var(--chosen); transform-origin: left; }
+
+.stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem 2rem;
+  list-style: none;
+  padding: 1.25rem 0 0;
+  margin: 1.5rem 0 0;
+  border-top: 1px solid var(--rule);
+}
+
+.stat-row li { color: var(--muted); font-size: 0.9rem; }
+.stat-row strong { display: block; color: var(--ink); font-size: 1.35rem; }
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.filter-bar button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.case-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.85rem;
+}
+
+.case-card {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  padding: 0.9rem 1rem;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.case-card[aria-current="true"] {
+  border-color: var(--chosen);
+  background: var(--chosen-soft);
+}
+
+.case-card .eyebrow {
+  margin: 0 0 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.case-card h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.case-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.case-detail {
+  margin-top: 1rem;
+  padding: 1rem 1.1rem;
+  background: var(--card);
+  border: 1px solid var(--rule);
+}
+
+.case-detail[hidden] { display: none; }
+
+.q-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.chip-row { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.5rem; }
+.chip {
+  font-size: 0.72rem;
+  font-family: var(--mono);
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--rule);
+}
+.chip.keep { background: var(--chosen-soft); color: var(--chosen); border-color: #9ec9ba; }
+.chip.later { background: #efe8dc; color: var(--muted); }
+.chip.open { background: #f7e6d8; color: var(--accent); border-color: #e8b48a; }
+
+details.tech {
+  margin-top: 1rem;
+  border: 1px solid var(--rule);
+  background: var(--card);
+  padding: 0.7rem 0.95rem;
+}
+
+details.tech summary {
+  cursor: pointer;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.colophon {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 1.5rem 3rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.colophon a { color: var(--link); }
+
+@media (max-width: 900px) {
+  .decision-grid,
+  .reject-grid,
+  .split,
+  .artifact-layout,
+  .pipeline-track,
+  .q-grid,
+  .glossary dl {
+    grid-template-columns: 1fr;
+  }
+  .section-head { grid-template-columns: 2.5rem 1fr; }
+  .bar-row { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .bar-fill { transition: none; }
+}
+  </style>
+</head>
+<body>
+  <a class="skip" href="#decision">Skip to content</a>
+
+  <header class="mast">
+    <p class="kicker">event_driven rebuild · planning · updated 2026-12-06</p>
+    <h1>Build an event-driven backtester in thin slices.</h1>
+    <p class="lede">
+      This package is a different kind of backtest from the stock Simulator. It revolves around events.
+      Design docs exist and there is no Python yet. Twelve steps. Types appear when a test needs them.
+      Types live here. A type checker is required from step 0.
+    </p>
+    <ul class="verdict-pills" aria-label="Chosen and rejected approaches">
+      <li class="ok">Event-driven engine, not a Simulator replacement</li>
+      <li class="ok">Types owned by this package</li>
+      <li class="ok">Always type-check with mypy</li>
+      <li class="ok">Types born when a test needs them</li>
+      <li class="no">Design all enums and records first</li>
+      <li class="open">Open: accept the eight scope cuts</li>
+    </ul>
+  </header>
+
+  <aside class="glossary" aria-label="How to read this">
+    <details open>
+      <summary>How to read this</summary>
+      <dl>
+        <dt>Simulator</dt>
+        <dd>Existing shared-cash stock backtester. A different day-loop style. Not being replaced.</dd>
+        <dt>Live EventDriven</dt>
+        <dd>Current options engine used by live trading. Left alone during this rebuild.</dd>
+        <dt>Event-driven</dt>
+        <dd>Signals, orders, fills, and later corporate adjustments travel as events on a scheduler.</dd>
+        <dt>Cross-check</dt>
+        <dd>Optional comparison to Simulator on an overlapping long-only story. Confidence tool only.</dd>
+        <dt>Walking skeleton</dt>
+        <dd>Smallest event-driven engine that already returns a full result for one simple case.</dd>
+        <dt>Foundation gate</dt>
+        <dd>Step 4. Stock path hardened before corporate events or options begin.</dd>
+        <dt>Born when needed</dt>
+        <dd>A record, enum member, or event is created in the step that first uses it.</dd>
+        <dt>Cash door</dt>
+        <dd>Every cash change goes through one shared cash object, never scattered in fills.</dd>
+      </dl>
+    </details>
+  </aside>
+
+  <nav class="toc" aria-label="Sections">
+    <a href="#decision">Decision</a>
+    <a href="#order">Build order</a>
+    <a href="#steps">Twelve steps</a>
+    <a href="#cuts">Scope cuts</a>
+    <a href="#types">Type birth</a>
+    <a href="#parity">Scripted cases</a>
+    <a href="#open">Open items</a>
+  </nav>
+
+  <main>
+    <section id="decision" class="section">
+      <header class="section-head">
+        <p class="num">01</p>
+        <div>
+          <h2>Three engines keep their own jobs. The new one is event-driven.</h2>
+          <p>Live options stay on EventDriven. The stock Simulator stays as its own day-loop style. The new package adds an event scheduler path beside both.</p>
+        </div>
+      </header>
+      <div class="decision-grid">
+        <article class="callout">
+          <h3>Today</h3>
+          <p>Stocks run in Simulator. Options run in live EventDriven. No shared corporate-event path.</p>
+          <p class="metric"><strong>0</strong><span>Python modules in the new package</span></p>
+        </article>
+        <article class="callout chosen">
+          <h3>After foundation</h3>
+          <p>Long-only stocks run on the event loop, with book rules and wipeout. Optional Simulator cross-checks where stories overlap.</p>
+          <p class="metric"><strong>Step 4</strong><span>Foundation gate before options</span></p>
+        </article>
+        <article class="callout">
+          <h3>Later</h3>
+          <p>Corporate actions for stocks, then options with lifted order and review machinery, then a written report.</p>
+          <p class="metric"><strong>Steps 5–10</strong><span>Growth after the gate</span></p>
+        </article>
+      </div>
+      <figure class="hero-figure">
+        <figcaption>Package map. Click a box for what stays, what is new, and what is untouched. Source: design docs and audit package inventory.</figcaption>
+        <div id="arch-diagram" class="diagram" role="img" aria-label="Architecture of simulator, live EventDriven, and new event_driven package"></div>
+        <div id="arch-detail" class="arch-detail" hidden></div>
+      </figure>
+      <details class="tech">
+        <summary>Technical detail</summary>
+        <p>New package path is <code>trade/backtester_/event_driven/</code>. Today it holds only <code>PLAN.md</code> and <code>CLASS_DESIGN.md</code>. Class design wins when the two design docs disagree, except where audit code evidence blocks a choice.</p>
+      </details>
+    </section>
+
+    <section id="order" class="section">
+      <header class="section-head">
+        <p class="num">02</p>
+        <div>
+          <h2>The old plan layered types first. The rebuild finishes a runnable slice each time.</h2>
+          <p>Nothing useful runs until the end of the layered approach. The new order compares against the simulator from the first trading step.</p>
+        </div>
+      </header>
+      <div class="split">
+        <article class="reject">
+          <h3>Layered plan (replaced)</h3>
+          <p>All shared types and enums, then a scheduler shell, then the full stock path. End-to-end proof waits until phase 2 finishes.</p>
+          <ul class="keep-drop">
+            <li class="drop"><span class="tag">drop</span><span>Design dataclasses before any backtest runs</span></li>
+            <li class="drop"><span class="tag">drop</span><span>Put delays and percent costs in a later “realistic fills” phase</span></li>
+            <li class="drop"><span class="tag">drop</span><span>Ship a data-loader registry before a second loader exists</span></li>
+          </ul>
+        </article>
+        <article class="callout chosen">
+          <h3>Vertical slices (this rebuild)</h3>
+          <p>Write the gold comparison first. Then a one-ticker skeleton. Then real stock rules. Then book and wipeout. Then harden.</p>
+          <ul class="keep-drop">
+            <li class="keep"><span class="tag">keep</span><span>Acceptance test written before the step’s code</span></li>
+            <li class="keep"><span class="tag">keep</span><span>Delays and percent costs inside the stock semantics step</span></li>
+            <li class="keep"><span class="tag">keep</span><span>Base class extracted when the second implementation arrives</span></li>
+          </ul>
+        </article>
+      </div>
+      <ul class="stat-row" aria-label="Plan shape">
+        <li><strong>12</strong>build steps numbered 0 to 11</li>
+        <li><strong>7</strong>scripted acceptance cases</li>
+        <li><strong>8</strong>proposed cuts until a listener exists</li>
+        <li><strong>1</strong>cash writer from the first engine step</li>
+      </ul>
+    </section>
+
+    <section id="steps" class="section">
+      <header class="section-head">
+        <p class="num">03</p>
+        <div>
+          <h2>Twelve steps. Each one has a done test before the next starts.</h2>
+          <p>Step through the rebuild. Foundation ends at step 4. Options start at step 7. Extras wait until someone schedules them.</p>
+        </div>
+      </header>
+      <div class="pipeline-controls">
+        <button type="button" id="pipe-prev" aria-label="Previous step">Prev</button>
+        <p class="pipe-label" id="pipe-label"></p>
+        <button type="button" id="pipe-next" aria-label="Next step">Next</button>
+      </div>
+      <div class="pipeline-track" id="pipe-track-a" aria-label="Steps 0 to 5"></div>
+      <div class="pipeline-track" id="pipe-track-b" aria-label="Steps 6 to 11"></div>
+      <div class="pipeline-panel" id="pipe-panel"></div>
+      <details class="tech">
+        <summary>Technical detail</summary>
+        <p>Inside each step the concern order is: pure state and maths, then actors, then engine wiring, then the acceptance test, then docs. Every step must leave lint and the event-driven test suite green, including earlier parity cases.</p>
+      </details>
+    </section>
+
+    <section id="cuts" class="section">
+      <header class="section-head">
+        <p class="num">04</p>
+        <div>
+          <h2>Eight design pieces wait until something actually listens to them.</h2>
+          <p>Each cut names what returns later and why. These are proposed in the checklist and still need your say before step 1.</p>
+        </div>
+      </header>
+      <div class="artifact-layout">
+        <article class="artifact">
+          <h3>Cut until later</h3>
+          <ul class="keep-drop" id="drop-list"></ul>
+        </article>
+        <article class="artifact">
+          <h3>Still built early on purpose</h3>
+          <ul class="keep-drop">
+            <li class="keep"><span class="tag">keep</span><span>Shared cash as the only cash writer from step 1</span></li>
+            <li class="keep"><span class="tag">keep</span><span>Event and Actor bases, because the engine dispatches on them</span></li>
+            <li class="keep"><span class="tag">keep</span><span>Three day stages in the skeleton, then add stages per need</span></li>
+            <li class="keep"><span class="tag">keep</span><span>Strategy sync inside the fill, so trade records stay consistent</span></li>
+          </ul>
+          <p class="note">Cuts S1–S8 are recommendations in the checklist. They are not marked accepted until you confirm them.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="types" class="section">
+      <header class="section-head">
+        <p class="num">05</p>
+        <div>
+          <h2>Step 1 stays small. Most types arrive with the step that first uses them.</h2>
+          <p>Bars count new type families born in each step. The skeleton budget is under ten records, three enums, three events, and three stages.</p>
+        </div>
+      </header>
+      <figure>
+        <figcaption>New type families born per step. Counted from the type-birth table in the build-flow doc. Zero means the step mostly extends existing classes.</figcaption>
+        <div id="type-bars" class="bars diagram" style="padding:1rem;min-height:auto" role="img" aria-label="Bar chart of type families born per step"></div>
+      </figure>
+      <ul class="stat-row">
+        <li><strong>&lt;10</strong>records allowed in step 1</li>
+        <li><strong>3</strong>events in the skeleton</li>
+        <li><strong>Step 3</strong>extracts routing base (second implementation)</li>
+        <li><strong>Step 8</strong>extracts product and cash bases</li>
+      </ul>
+      <details class="tech">
+        <summary>Technical detail</summary>
+        <p>Type-birth table also tracks enum members and event classes. Examples: commission cash reasons appear in step 2; wipeout close reason in step 3; corporate events in step 5; position-changed and roll events in step 9.</p>
+      </details>
+    </section>
+
+    <section id="parity" class="section">
+      <header class="section-head">
+        <p class="num">06</p>
+        <div>
+          <h2>Seven scripted cases prove the stock event loop. Filter by the step that first requires them.</h2>
+          <p>Cases A to E use a plain strategy list. Cases F and G use a book. Simulator cross-checks are optional where stories overlap.</p>
+        </div>
+      </header>
+      <div class="filter-bar" id="case-filters" aria-label="Filter parity cases by step"></div>
+      <div class="case-grid" id="case-grid"></div>
+      <div class="case-detail" id="case-detail" hidden></div>
+      <details class="tech">
+        <summary>Technical detail</summary>
+        <p>Comparison checks equity, cash, trades, skips, strategy profit and loss, and open-count series to a relative tolerance of 1e-9. Failures report the first divergent date. Gold cases are written in step 0 before any engine code.</p>
+      </details>
+    </section>
+
+    <section id="open" class="section">
+      <header class="section-head">
+        <p class="num">07</p>
+        <div>
+          <h2>Three choices are locked. Scope cuts and option sizers still need a say.</h2>
+          <p>Types home, mypy, and the non-replacement framing are settled. Remaining items stay open until you decide.</p>
+        </div>
+      </header>
+      <div class="q-grid" id="open-grid"></div>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    <p>
+      Sources:
+      <a href="../audit.md">audit.md</a>,
+      <a href="../fix-checklist.md">fix-checklist.md</a>,
+      <a href="../fix-flow.md">fix-flow.md</a>,
+      <a href="../../../trade/backtester_/event_driven/PLAN.md">PLAN.md</a>,
+      <a href="../../../trade/backtester_/event_driven/CLASS_DESIGN.md">CLASS_DESIGN.md</a>.
+      Open this file in a browser — no build step.
+    </p>
+  </footer>
+
+  <script>
+(() => {
+  "use strict";
+
+  const NS = "http://www.w3.org/2000/svg";
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      Object.entries(attrs).forEach(([k, v]) => {
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else if (k === "html") node.innerHTML = v;
+        else if (k === "style") node.setAttribute("style", v);
+        else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
+        else if (v === false || v == null) return;
+        else node.setAttribute(k, v);
+      });
+    }
+    (children || []).forEach((c) => {
+      if (typeof c === "string") node.append(document.createTextNode(c));
+      else if (c) node.append(c);
+    });
+    return node;
+  }
+
+  function svgEl(tag, attrs) {
+    const node = document.createElementNS(NS, tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => node.setAttribute(k, String(v)));
+    return node;
+  }
+
+  function renderBars(host, rows, max, fill) {
+    host.replaceChildren(
+      ...rows.map((row) => {
+        const pct = Math.max(4, (row.n / max) * 100);
+        const track = el("div", { class: "bar-track" }, [
+          el("div", { class: "bar-fill", style: `width:${pct}%;background:${fill || "var(--chosen)"}` }),
+        ]);
+        return el("div", { class: "bar-row" }, [
+          el("span", { text: row.label }),
+          track,
+          el("span", { text: String(row.n) }),
+        ]);
+      }),
+    );
+  }
+
+  function spyNav() {
+    const links = [...document.querySelectorAll(".toc a")];
+    const sections = links.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        links.forEach((l) => l.removeAttribute("aria-current"));
+        const hit = links.find((l) => l.getAttribute("href") === `#${entry.target.id}`);
+        if (hit) hit.setAttribute("aria-current", "true");
+      });
+    }, { rootMargin: "-40% 0px -50% 0px", threshold: 0.01 });
+    sections.forEach((s) => io.observe(s));
+  }
+
+  function port(box, side) {
+    if (side === "right") return { x: box.x + box.w, y: box.y + box.h / 2 };
+    if (side === "left") return { x: box.x, y: box.y + box.h / 2 };
+    if (side === "bottom") return { x: box.x + box.w / 2, y: box.y + box.h };
+    return { x: box.x + box.w / 2, y: box.y };
+  }
+
+  function elbow(a, b) {
+    const mid = (a.x + b.x) / 2;
+    return `M${a.x},${a.y} L${mid},${a.y} L${mid},${b.y} L${b.x},${b.y}`;
+  }
+
+  const ARCH = [
+    {
+      id: "sim",
+      label: "Simulator",
+      sub: "stocks today",
+      x: 40, y: 40, w: 180, h: 78,
+      detail: "Shared-cash stock day-loop engine. A different style from event_driven. Optional cross-check partner for overlapping long-only stories. Not being replaced.",
+    },
+    {
+      id: "live",
+      label: "Live EventDriven",
+      sub: "options today",
+      x: 40, y: 160, w: 180, h: 78,
+      detail: "Options engine used by live trading. Runtime behavior stays untouched. Types are not kept here; optional re-export later for old imports only.",
+    },
+    {
+      id: "new",
+      label: "New event_driven",
+      sub: "docs only now",
+      x: 360, y: 100, w: 220, h: 90,
+      detail: "Event-driven backtester beside the other two. Owns shared types. Requires mypy. Currently PLAN.md and CLASS_DESIGN.md only.",
+    },
+    {
+      id: "sys",
+      label: "Systematic book",
+      sub: "signal source",
+      x: 660, y: 40, w: 180, h: 78,
+      detail: "SystematicMultiAsset is the only signal source in the new design. Converters arrive in step 6.",
+    },
+    {
+      id: "acct",
+      label: "Account reuse",
+      sub: "sizing and cash",
+      x: 660, y: 160, w: 180, h: 78,
+      detail: "Simulator Account is wrapped by SharedCash from step 1 so buying power and percent costs stay identical.",
+    },
+  ];
+
+  const ARCH_EDGES = [
+    { from: "sim", to: "new", fromSide: "right", toSide: "left", label: "optional cross-check" },
+    { from: "live", to: "new", fromSide: "right", toSide: "left", label: "lift later" },
+    { from: "sys", to: "new", fromSide: "left", toSide: "right", label: "signals" },
+    { from: "acct", to: "new", fromSide: "left", toSide: "right", label: "cash wrap" },
+  ];
+
+  function renderArch() {
+    const host = document.getElementById("arch-diagram");
+    const detail = document.getElementById("arch-detail");
+    const svg = svgEl("svg", { viewBox: "0 0 900 280", role: "presentation" });
+    const byId = Object.fromEntries(ARCH.map((n) => [n.id, n]));
+
+    ARCH_EDGES.forEach((e) => {
+      const a = port(byId[e.from], e.fromSide);
+      const b = port(byId[e.to], e.toSide);
+      svg.append(svgEl("path", {
+        d: elbow(a, b),
+        fill: "none",
+        stroke: "#9a9284",
+        "stroke-width": 1.5,
+      }));
+    });
+
+    ARCH.forEach((n) => {
+      const g = svgEl("g", { class: "node-hit", tabindex: "0", "data-id": n.id });
+      const fill = n.id === "new" ? "#d7eee6" : "#fffaf2";
+      const stroke = n.id === "new" ? "#0f5f4c" : "#d4cbb8";
+      g.append(svgEl("rect", {
+        x: n.x, y: n.y, width: n.w, height: n.h, rx: 2,
+        fill, stroke, "stroke-width": 1.5,
+      }));
+      const t1 = svgEl("text", {
+        x: n.x + 14, y: n.y + 32,
+        fill: "#161410", "font-size": 15, "font-family": "Avenir Next, Segoe UI, sans-serif",
+      });
+      t1.textContent = n.label;
+      const t2 = svgEl("text", {
+        x: n.x + 14, y: n.y + 54,
+        fill: "#5c564c", "font-size": 12, "font-family": "Avenir Next, Segoe UI, sans-serif",
+      });
+      t2.textContent = n.sub;
+      g.append(t1, t2);
+      const activate = () => {
+        detail.hidden = false;
+        detail.replaceChildren(
+          el("h3", { text: n.label }),
+          el("p", { text: n.detail }),
+        );
+      };
+      g.addEventListener("click", activate);
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          activate();
+        }
+      });
+      svg.append(g);
+    });
+
+    host.replaceChildren(svg);
+  }
+
+  const STEPS = [
+    {
+      id: 0,
+      name: "Harness and mypy",
+      gate: "mypy wired; harness green",
+      build: "Install or wire mypy strict. Own types home. Fixtures, seven scripted cases, optional cross-check helper. Record settled decisions in PLAN.",
+      test: "mypy runs on the package surface. Cross-check helper passes when both sides are the same run.",
+      continue: "Step 1 imports case A and writes its failing acceptance test first.",
+    },
+    {
+      id: 1,
+      name: "Walking skeleton",
+      gate: "Case A acceptance",
+      build: "Shared cash, portfolio, three events, scheduler, five actors, engine with three day stages. Under ten records.",
+      test: "One ticker, no delay, no costs completes on the event loop. Optional Simulator cross-check if useful.",
+      continue: "Step 2 extends these classes instead of inventing new modules.",
+    },
+    {
+      id: 2,
+      name: "Stock semantics",
+      gate: "Cases B to E acceptance",
+      build: "Delays, re-check flags, two passes per day, sizing, percent costs, skips, short-signal skip.",
+      test: "Multi-ticker, delayed fills, costs, cash floor, and same-day open-versus-close rules on the event loop.",
+      continue: "Step 3 adds the second routing implementation.",
+    },
+    {
+      id: 3,
+      name: "Book and wipeout",
+      gate: "Cases F and G acceptance",
+      build: "Extract routing base. Book routing with fresh context after each fill. Wipeout safety stage.",
+      test: "Book with max-open cap works. Wipeout closes all and stops without finalize.",
+      continue: "Step 4 hardens before anything new is added.",
+    },
+    {
+      id: 4,
+      name: "Hardening gate",
+      gate: "A to G green and mypy clean",
+      build: "Error policy, read-only portfolio view, missing-mark policy, two runs in one process, public exports.",
+      test: "Invariant loop, view cannot mutate, identical repeated runs, live import smoke still works.",
+      continue: "Steps 5 and 7 may proceed in parallel after this gate.",
+    },
+    {
+      id: 5,
+      name: "Corporate stocks",
+      gate: "Hand-built cases exact",
+      build: "Static corporate source, stock handlers, required price basis, corporate stage before revalue.",
+      test: "Split, dividend, merger, symbol change, delisting cases. No-corporate-events keeps A to G.",
+      continue: "Step 6 can attach real schedules after date meaning is confirmed.",
+    },
+    {
+      id: 6,
+      name: "Converters and data",
+      gate: "Converted run equals hand-built",
+      build: "as_book converter. DataManager corporate source. Confirm dividend dates are ex-dates on one known ticker.",
+      test: "Adapter rejects open positions. Known split and dividend land on the right dates.",
+      continue: "Step 7 adds the second data loader.",
+    },
+    {
+      id: 7,
+      name: "Option data registry",
+      gate: "Custom loader replaces default",
+      build: "Extract data-loader base. Registry. Option data loader created per run. Market data gains option marks.",
+      test: "Custom stock loader prices appear in marks. Option marks load for a sample contract. A to G unchanged.",
+      continue: "Step 8 decides legacy sizers, then opens options.",
+    },
+    {
+      id: 8,
+      name: "Options open and review",
+      gate: "Long call and long put run",
+      build: "Option product, cash-per-asset, compatibility shim, position reviewer with analyzer rule.",
+      test: "Cash for a fixed order matches the legacy engine. Review exits fill next session. Two runs do not contaminate.",
+      continue: "Step 9 adds rolls and option corporate policy.",
+    },
+    {
+      id: 9,
+      name: "Rolls and option corp",
+      gate: "Roll under one id",
+      build: "Position-changed event, roll coordinator, unsupported option corporate events close with a reason.",
+      test: "Failed roll close leaves the old position. Split on underlying closes the option with a recorded reason.",
+      continue: "Step 10 writes the reporting comparison.",
+    },
+    {
+      id: 10,
+      name: "Reporting",
+      gate: "Written expected differences",
+      build: "Result extras and comparison write-up. Types already live here. Optional EventDriven re-export later.",
+      test: "Trade list includes dividend income. Report lists expected differences.",
+      continue: "Stock plus options path is usable. Schedule step 11 items one at a time.",
+    },
+    {
+      id: 11,
+      name: "Optional extras",
+      gate: "Each item scheduled alone",
+      build: "Liquidity and retries, seeded cost models, next-open fills, expiry and exercise, spin-offs, pay-date receivables.",
+      test: "One acceptance test per extra. No bundling into foundation work.",
+      continue: "Stop. Request each extra when a product needs it.",
+    },
+  ];
+
+  let pipeIndex = 0;
+
+  function renderPipe() {
+    const trackA = document.getElementById("pipe-track-a");
+    const trackB = document.getElementById("pipe-track-b");
+    const label = document.getElementById("pipe-label");
+    const panel = document.getElementById("pipe-panel");
+    const prev = document.getElementById("pipe-prev");
+    const next = document.getElementById("pipe-next");
+
+    function makeButton(step) {
+      const btn = el("button", {
+        class: `pipe-step${step.id === 4 ? " gate" : ""}`,
+        type: "button",
+        "aria-current": step.id === pipeIndex ? "step" : null,
+        text: `${step.id}. ${step.name}`,
+        onclick: () => {
+          pipeIndex = step.id;
+          renderPipe();
+        },
+      });
+      return btn;
+    }
+
+    trackA.replaceChildren(...STEPS.slice(0, 6).map(makeButton));
+    trackB.replaceChildren(...STEPS.slice(6).map(makeButton));
+
+    const step = STEPS[pipeIndex];
+    label.textContent = `Step ${step.id} · ${step.name}`;
+    panel.replaceChildren(
+      el("h3", { text: step.gate }),
+      el("p", { text: `Build: ${step.build}` }),
+      el("p", { text: `Test: ${step.test}` }),
+      el("p", { text: `Continue: ${step.continue}` }),
+    );
+    prev.disabled = pipeIndex === 0;
+    next.disabled = pipeIndex === STEPS.length - 1;
+  }
+
+  document.getElementById("pipe-prev").addEventListener("click", () => {
+    if (pipeIndex > 0) {
+      pipeIndex -= 1;
+      renderPipe();
+    }
+  });
+  document.getElementById("pipe-next").addEventListener("click", () => {
+    if (pipeIndex < STEPS.length - 1) {
+      pipeIndex += 1;
+      renderPipe();
+    }
+  });
+
+  const CUTS = [
+    { id: "S1", text: "Per-day market event. Data loads once before the calendar.", returns: "When a product loads lazily each day" },
+    { id: "S2", text: "Stop event. Wipeout sets a flag the engine checks once per day.", returns: "When a second source can stop a run" },
+    { id: "S3", text: "Position-changed event in the stock path.", returns: "Step 9, when rolls need to hear outcomes" },
+    { id: "S4", text: "Position reviewer and finalize rule for stocks.", returns: "Step 8 with option analyzer; engine closes last day like Simulator" },
+    { id: "S5", text: "Data-loader registry before a second loader exists.", returns: "Step 7 with option data" },
+    { id: "S6", text: "Liquidity limits, retries, and seeded random cost models.", returns: "Step 11 on demand" },
+    { id: "S7", text: "Always-on event type checks in large runs.", returns: "Toggle per run after step 1 measures cost" },
+    { id: "S8", text: "Strategy converters before the engine is proven.", returns: "Step 6; early tests build books by hand" },
+  ];
+
+  function renderCuts() {
+    const host = document.getElementById("drop-list");
+    host.replaceChildren(
+      ...CUTS.map((c) => el("li", { class: "drop" }, [
+        el("span", { class: "tag", text: "later" }),
+        el("span", {}, [
+          el("strong", { text: `${c.id}. ` }),
+          document.createTextNode(`${c.text} Returns: ${c.returns}.`),
+        ]),
+      ])),
+    );
+  }
+
+  const TYPE_BIRTH = [
+    { label: "Step 1 skeleton", n: 9 },
+    { label: "Step 2 semantics", n: 2 },
+    { label: "Step 3 book", n: 2 },
+    { label: "Step 4 harden", n: 3 },
+    { label: "Step 5 corporate", n: 8 },
+    { label: "Step 6 converters", n: 1 },
+    { label: "Step 7 data", n: 1 },
+    { label: "Step 8 options", n: 6 },
+    { label: "Step 9 rolls", n: 3 },
+    { label: "Step 10 report", n: 0 },
+  ];
+
+  const CASES = [
+    {
+      id: "A",
+      step: 1,
+      title: "One ticker, fill same day",
+      shape: "Two round trips, fixed trade size, no costs, delay zero.",
+      router: "list",
+      detail: "Smallest event-loop acceptance case. Proves the skeleton can open, mark, close, finalize, and return a usable result.",
+    },
+    {
+      id: "B",
+      step: 2,
+      title: "One-bar delay",
+      shape: "Case A with delay of one bar on the strategy calendar.",
+      router: "list",
+      detail: "Most strategies default to a one-bar delay. This case forces delayed signals into the stock step, not a later fills phase.",
+    },
+    {
+      id: "C",
+      step: 2,
+      title: "Two tickers with costs",
+      shape: "Half of capital per open, delay one, non-zero commission and slippage percents.",
+      router: "list",
+      detail: "Percent costs already live on Simulator Account. Shared cash wraps that path so cash ledger deltas match.",
+    },
+    {
+      id: "D",
+      step: 2,
+      title: "Re-check before delayed fill",
+      shape: "Case C with enforce-open-on-signal. Signal flips off before the fill bar.",
+      router: "list",
+      detail: "Delayed orders must re-ask the strategy when the flag is set. Matches Simulator still-valid logic.",
+    },
+    {
+      id: "E",
+      step: 2,
+      title: "Cash floor and same-day duel",
+      shape: "Tight min cash with skip and scale-down policies, plus open and close for one strategy on one day.",
+      router: "list",
+      detail: "Open beats close for one strategy on one day. Buying-power policy must match Account behavior.",
+    },
+    {
+      id: "F",
+      step: 3,
+      title: "Book with open cap",
+      shape: "Systematic multi-asset book with a max-open-trades cap.",
+      router: "book",
+      detail: "Compared against Simulator(book), not a plain list. Fresh portfolio context after each accepted fill.",
+    },
+    {
+      id: "G",
+      step: 3,
+      title: "Wipeout stop",
+      shape: "Leveraged case that hits the wipeout floor.",
+      router: "book",
+      detail: "Closes everything with wipeout reason, records the day, and skips finalize. Engine ends after that day.",
+    },
+  ];
+
+  let caseFilter = "all";
+  let selectedCase = "A";
+
+  function renderCases() {
+    const filters = document.getElementById("case-filters");
+    const grid = document.getElementById("case-grid");
+    const detail = document.getElementById("case-detail");
+    const buttons = [
+      { id: "all", label: "All cases" },
+      { id: "1", label: "Step 1" },
+      { id: "2", label: "Step 2" },
+      { id: "3", label: "Step 3" },
+    ];
+    filters.replaceChildren(
+      ...buttons.map((b) => el("button", {
+        type: "button",
+        text: b.label,
+        "aria-pressed": caseFilter === b.id ? "true" : "false",
+        onclick: () => {
+          caseFilter = b.id;
+          renderCases();
+        },
+      })),
+    );
+
+    const visible = CASES.filter((c) => caseFilter === "all" || String(c.step) === caseFilter);
+    if (!visible.some((c) => c.id === selectedCase)) {
+      selectedCase = visible.length ? visible[0].id : null;
+    }
+    grid.replaceChildren(
+      ...visible.map((c) => el("button", {
+        class: "case-card",
+        type: "button",
+        "aria-current": selectedCase === c.id ? "true" : null,
+        onclick: () => {
+          selectedCase = c.id;
+          renderCases();
+        },
+      }, [
+        el("p", { class: "eyebrow", text: `Case ${c.id} · gates step ${c.step}` }),
+        el("h3", { text: c.title }),
+        el("p", { text: c.shape }),
+      ])),
+    );
+
+    const current = CASES.find((c) => c.id === selectedCase);
+    if (!current) {
+      detail.hidden = true;
+      detail.replaceChildren();
+      return;
+    }
+    detail.hidden = false;
+    detail.replaceChildren(
+      el("h3", { text: `Case ${current.id}: ${current.title}` }),
+      el("p", { text: current.detail }),
+      el("div", { class: "chip-row" }, [
+        el("span", { class: "chip keep", text: `gates step ${current.step}` }),
+        el("span", { class: `chip ${current.router === "book" ? "open" : "later"}`, text: current.router === "book" ? "Simulator(book)" : "Simulator(list)" }),
+      ]),
+    );
+  }
+
+  const OPENS = [
+    {
+      title: "Where shared types live",
+      id: "D1",
+      rec: "Settled. Types live in this package. Optional later re-export from EventDriven.types for old imports.",
+      why: "Source of truth is the new package. Live trading stays untouched.",
+      status: "settled",
+    },
+    {
+      title: "Which type checker",
+      id: "D12",
+      rec: "Settled. Always type-check. Step 0 wires mypy in strict mode.",
+      why: "mypy is not installed yet in the working environment, so Step 0 installs and configures it.",
+      status: "settled",
+    },
+    {
+      title: "Relation to Simulator",
+      id: "Framing",
+      rec: "Settled. Event-driven backtester. Not a Simulator replacement.",
+      why: "Simulator is a different day-loop style. Both keep their place.",
+      status: "settled",
+    },
+    {
+      title: "Accept the eight cuts",
+      id: "S1–S8",
+      rec: "Still open. Proposed: cut unused events and registries until a listener exists.",
+      why: "Keeps step 1 small. Each cut names its return step.",
+      status: "open",
+    },
+    {
+      title: "Legacy option sizers",
+      id: "G2",
+      rec: "Settled. Bring legacy sizers later. First options build does not wrap them.",
+      why: "Get the options path running first. Revisit DefaultSizer and ZscoreRVolSizer afterwards.",
+      status: "settled",
+    },
+  ];
+
+  function renderOpens() {
+    const host = document.getElementById("open-grid");
+    host.replaceChildren(
+      ...OPENS.map((q) => el("article", { class: q.status === "settled" ? "callout chosen" : "q-card" }, [
+        el("h3", { text: q.title }),
+        el("p", { text: q.rec }),
+        el("p", { text: q.why }),
+        el("div", { class: "chip-row" }, [
+          el("span", { class: `chip ${q.status === "settled" ? "keep" : "open"}`, text: q.id }),
+          el("span", { class: "chip later", text: q.status === "settled" ? "settled" : "still open" }),
+        ]),
+      ])),
+    );
+  }
+
+  renderArch();
+  renderPipe();
+  renderCuts();
+  renderBars(document.getElementById("type-bars"), TYPE_BIRTH, Math.max(...TYPE_BIRTH.map((r) => r.n)), "var(--chosen)");
+  renderCases();
+  renderOpens();
+  spyNav();
+})();
+  </script>
+</body>
+</html>

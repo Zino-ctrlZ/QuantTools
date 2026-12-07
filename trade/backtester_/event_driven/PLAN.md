@@ -1,9 +1,11 @@
 # `event_driven` — Redesign Plan
 
 > **Living document.** Update the progress tracker (§1.11), the decision list (§1.12) and the changelog (Part 2, §M) in the same change as the code they describe.
-> Last updated: 2026-11-01 (revision 4) · Status: **planning only, no code written yet**.
+> Last updated: 2026-12-06 (revision 5) · Status: **planning only, no code written yet**.
 >
 > Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md) (includes later settled choices not yet folded back into this file, including in-backtester data loading with a registerable custom `DataLoader`).
+>
+> **Stakeholder notes (2026-12-06):** shared types live in this package (optional EventDriven re-export later); mypy is required; this package is an event-driven backtester and is **not** a replacement for `Simulator`.
 
 **How this document is organised.**
 **Part 1** explains the plan in plain English. Anyone who works with the strategies and results should be able to read it without knowing how the code is written.
@@ -218,7 +220,7 @@ The converter stops with a clear error if the strategy already holds an open pos
 
 ## 1.11 Build order and progress
 
-Each phase must pass its tests before the next one starts. The **foundation** is Phases 0 to 2: a stock-only, long-only engine that reproduces `Simulator` exactly.
+Each phase must pass its tests before the next one starts. The **foundation** is a stock-only, long-only **event-driven** engine. It is not a Simulator replacement; overlapping long-only stories may be cross-checked against Simulator for confidence.
 
 | Phase | Name | What it delivers | How we know it is done |
 |---|---|---|---|
@@ -250,7 +252,7 @@ Progress:
 
 | ID | Question | Recommendation |
 |---|---|---|
-| D1 | Where do the shared types (`SignalID`, `TradeID`, `PositionEffect`, `SignalTypes`) live? | Keep importing them from `EventDriven.types` for now. Move them only after the old package is retired. |
+| D1 | Where do the shared types (`SignalID`, `TradeID`, `PositionEffect`, `SignalTypes`) live? | **Settled 2026-12-06:** live in `trade/backtester_/event_driven/`. Optional later: `EventDriven.types` re-exports them for old imports. |
 | D2 | The folder is `event_driven` next to `EventDriven`. Keep? | Yes, and add both to the README table. |
 | D4 | Default fill timing for stocks. | Close (matches the simulator). Next-open arrives in Phase 9. |
 | D5 | Where do corporate action records and dividend income appear in the result? | Reuse `SimulationResult` and add one optional, typed `extras` field. |
@@ -258,13 +260,13 @@ Progress:
 | D9 | What happens to a `SHORT` signal on a stock? | Skip it with a logged reason, so existing strategies keep running. |
 | D10 | Default price basis for stock data. | No default: the caller must declare it, so it can never be guessed wrong. |
 | D11 | Option behaviour on an unsupported corporate event. | Close at the last price and record why. |
-| D12 | Which type checker enforces the typing rules. | The one the repo already uses; otherwise mypy in strict mode. Decide in Phase 0. |
+| D12 | Which type checker enforces the typing rules. | **Settled 2026-12-06:** always type-check. Use **mypy** in strict mode for this package (wire in Step 0 if missing). Runtime validation mixins stay as well. |
 | D13 | Corporate event data: are the dividend dates ex-dates or pay dates? | Read the data layer and confirm before building `DataManagerCorporateEvents`. |
 | D14 | Dividend cash timing. | Ex-date by default. |
 | D15 | How much of "managing" belongs to `PortfolioManager`? | Stewardship only: record outcomes and keep the books straight. Routing, planning, review and rolls stay with their own workers. The alternative is one larger manager that owns those decisions. |
 | D16 | One portfolio per run or several? | One now; `PortfolioId` is already in the model so adding more later is a small change. |
 | D17 | When do review exits (stops, rolls) execute? | On the next trading day's close, except the last-day finalize rule, which closes at once. Confirm against the old behaviour in Phase 7. |
-| D18 | Are the legacy sizers (`BaseSizer`, `DefaultSizer`, `ZscoreRVolSizer`) kept? | Yes, behind the compatibility layer, since `RiskManager` and the picker depend on them. |
+| D18 | Are the legacy sizers (`BaseSizer`, `DefaultSizer`, `ZscoreRVolSizer`) kept? | **Settled 2026-12-06:** later. First options build does not wrap them; revisit after the options path runs. |
 | D19 | Should the validation mixin check every event, or only configuration and records? | Measure the cost in Phase 0, then decide. Until then: validate configuration and rare records, make validation switchable for events. |
 
 ---
@@ -557,3 +559,4 @@ A shared **product conformance test** runs against every registered product: mar
 | 2026-11-01 | Revision 2: long-only invariant, corporate event process, typing standards, phases renumbered. |
 | 2026-11-01 | Revision 3: `Portfolio` (information) and `PortfolioManager` (steward) as two classes. |
 | 2026-11-01 | Revision 4: restructured into a plain-English Part 1 and a developer Part 2. Protocols replaced by base classes everywhere. Phase markers, `AdmitNext`, retry and skip events removed; the complete event list now reuses all six EventDriven events. "Bus" replaced by `EventScheduler`. `Sizer` renamed `OrderPlanner`; trade size is decided by the product and the legacy sizers, affordability by `CashAllocator`. `ReviewActor` renamed `PositionReviewer` and built on `PositionAnalyzer` and the existing `RMAction` family. `CashAllocator` family added (`SharedCash`, `CashPerAsset`). Legacy `RiskManager`, `OrderPicker`, `PositionAnalyzer`, cogs and sizers kept behind a compatibility layer. Validation mixin guidance added, and `slots=True` dropped from the standard. Decisions D17 to D19 added. |
+| 2026-12-06 | Revision 5: D1 settled (types live here; optional EventDriven re-export later). D12 settled (always mypy). Clarified that `event_driven` is not a Simulator replacement — it is a different, event-driven style of backtest. |
