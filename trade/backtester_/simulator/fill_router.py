@@ -37,6 +37,7 @@ from trade.backtester_.simulator.core import (
     PendingOrder,
     StrategyKey,
     Veto,
+    normalize_book_verdict,
 )
 from trade.helpers.Logging import setup_logger
 
@@ -139,30 +140,14 @@ class BookFillRouter(FillRouter):
         Raises:
             BookHookError: Wrong return type, or a decision that does not match open/close.
         """
-        from trade.backtester_._strategy import TradeDecision
-
-        book_name = type(self.book).__name__
-        if isinstance(out, Veto):
-            return out
-        if not isinstance(out, TradeDecision):
-            raise BookHookError(
-                book_name,
-                hook,
-                date=ts,
-                key=key,
-                problem=f"returned {type(out).__name__} {out!r}; expected TradeDecision or Veto(reason)",
-            )
-        if not out.ok:
-            return Veto(f"{hook} returned ok=False (return Veto(reason) to say why)")
-        if out.pos_effect != effect:
-            raise BookHookError(
-                book_name,
-                hook,
-                date=ts,
-                key=key,
-                problem=f"returned pos_effect={out.pos_effect}; expected {effect}",
-            )
-        return out
+        return normalize_book_verdict(
+            type(self.book).__name__,
+            hook,
+            ts,
+            StrategyKey(key),
+            out,
+            effect,
+        )
 
     def _fill_closes(self, orders: List[PendingOrder], ts: pd.Timestamp) -> None:
         """Ask the book to approve each close, then fill accepted ones."""

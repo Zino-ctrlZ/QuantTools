@@ -588,3 +588,55 @@ class BookHookError(RuntimeError):
         self.hook, self.date, self.key = hook, date, key
         target = f" for {key!r}" if key else ""
         super().__init__(f"{book}.{hook}{target} on {date:%Y-%m-%d}: {problem}")
+
+
+def normalize_book_verdict(
+    book_name: str,
+    hook: str,
+    ts: Any,
+    key: Optional[StrategyKey],
+    out: Any,
+    effect: PositionEffect,
+) -> Union[TradeDecision, Veto]:
+    """Normalize a portfolio book hook response into a ``TradeDecision`` or ``Veto``.
+
+    Shared by ``Simulator`` (``BookFillRouter``) and ``EventDrivenBacktest``
+    (``BookRouting``) so both engines enforce the exact same book contract.
+
+    Args:
+        book_name: Book class name for error messages.
+        hook: Hook name (e.g. ``"should_open"`` or ``"should_close"``).
+        ts: Bar date being processed.
+        key: Strategy key being decided, or None.
+        out: Raw return value from the book hook.
+        effect: Expected ``PositionEffect`` (OPEN or CLOSE).
+
+    Returns:
+        An approved ``TradeDecision`` or a ``Veto`` explaining why it was rejected.
+
+    Raises:
+        BookHookError: If the hook returned the wrong type or wrong ``pos_effect``.
+    """
+    from trade.backtester_._strategy import TradeDecision
+
+    if isinstance(out, Veto):
+        return out
+    if not isinstance(out, TradeDecision):
+        raise BookHookError(
+            book_name,
+            hook,
+            date=ts,
+            key=key,
+            problem=f"returned {type(out).__name__} {out!r}; expected TradeDecision or Veto(reason)",
+        )
+    if not out.ok:
+        return Veto(f"{hook} returned ok=False (return Veto(reason) to say why)")
+    if out.pos_effect != effect:
+        raise BookHookError(
+            book_name,
+            hook,
+            date=ts,
+            key=key,
+            problem=f"returned pos_effect={out.pos_effect}; expected {effect}",
+        )
+    return out
