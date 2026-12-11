@@ -648,10 +648,12 @@ class MarketTimeseries:
             >>> mts._load_dividends_into_cache("MSFT", "2025-01-01", "2025-06-30")
             >>> # Loads dividends for specific date range
         """
-        from trade.datamanager.market_data_helpers.dividends import get_daily_dividends_timeseries
+        from trade.datamanager.market_data_helpers.dividends import get_daily_dividends_with_cache_status
 
         try:
-            divs = get_daily_dividends_timeseries(sym, start=start or self._start, end=end or self._end)
+            divs, cacheable = get_daily_dividends_with_cache_status(
+                sym, start=start or self._start, end=end or self._end
+            )
             load_start = start or self._start
             load_end = end or self._end
             divs = self._sanitize_market_factor_for_cache(
@@ -659,6 +661,11 @@ class MarketTimeseries:
             )
             if divs is None:
                 return None
+            if not cacheable:
+                ## The vendor fetch failed, so these zeros only stand in for this call. Writing
+                ## them into the dividend cache would hide real dividends for days. The next call retries.
+                logger.warning("Dividend vendor fetch failed for %s; returning uncached zeros.", sym)
+                return divs
             _cache_it_timeseries_data_structure(
                 existing=self._dividends.get(sym),
                 key=sym,

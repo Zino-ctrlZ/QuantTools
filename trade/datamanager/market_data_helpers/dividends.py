@@ -10,9 +10,13 @@ Core Functions:
     resample_dividends_to_daily: Sparse ex-div prints → B-day series for a window.
     get_div_schedule: Cached vendor dividend schedule (yfinance via OpenBB).
     get_daily_dividends_timeseries: Schedule + resample clipped to ``[start, end]``.
+    get_daily_dividends_with_cache_status: Same as the above, plus a flag saying whether
+        the result may be cached by a caller.
 
 Caching Strategy:
-    Discrete schedules live in on-disk ``DIVIDEND_CACHE`` with a weekly refresh.
+    Discrete schedules live in on-disk ``DIVIDEND_CACHE`` with a weekly refresh. A
+    failed vendor fetch is never cached. It returns zeros for that call only and writes
+    a critical log entry, so the next call retries the vendor.
 
 Usage:
     >>> daily = get_daily_dividends_timeseries("SPY", "1993-01-29", "1998-12-31")
@@ -31,6 +35,7 @@ import pandas as pd
 from trade.optionlib.config.defaults import (
     OPTION_TIMESERIES_START_DATE,  # noqa: F401
 )
+from trade import log_critical_issue
 from trade.helpers.Logging import setup_logger
 from trade.helpers.helper import CustomCache, ny_now, to_datetime
 from trade.helpers.helper_types import DATE_HINT
@@ -49,6 +54,13 @@ register_to_factor_list("trade.datamanager.market_data_helpers.dividends")
 ## Legacy default when callers omit grid_start (pre-request-window API).
 ## New paths should pass the synced equity window explicitly.
 DIVIDEND_DAILY_GRID_START = "1999-01-01"
+
+## OpenBB reports a ticker with no dividend history as an error whose text contains this
+## phrase. That is a real answer (zero dividends) and is cached. Any other vendor error
+## is treated as a failed fetch and is never cached.
+NO_DIVIDEND_DATA_MARKER = "No dividend data found"
+## Reliable dividend payer used to tell a true non-payer apart from a silent vendor outage.
+DIVIDEND_CONTROL_TICKER = "SPY"
 
 
 @dataclass
@@ -183,11 +195,196 @@ def resample_dividends_to_daily(
     return resampled
 
 
+def _zero_schedule(ticker: str) -> SavedDividendsResult:
+    """Build the placeholder schedule of zero dividends.
+
+    The same placeholder answers two different questions: a ticker with no dividend
+    history, and a failed vendor fetch. The caller decides whether it may be cached,
+    using the flag returned by ``_fetch_vendor_schedule``.
+
+    Args:
+        ticker: Equity ticker stored on the payload.
+
+    Returns:
+        Payload holding one zero amount on a quarterly anchor grid starting in 2001.
+    """
+    zero_history = pd.DataFrame(
+        {"amount": [0]},
+        index=pd.bdate_range(start="2001-01-01", end=datetime.now(), freq="1Q"),
+    )
+    return SavedDividendsResult(
+        symbol=ticker,
+        historicals=zero_history["amount"],
+        resampled_timeseries=None,
+        last_updated=datetime.now(),
+    )
+
+
+def _confirm_no_dividends(ticker: str) -> bool:
+    """Verify via ``DIVIDEND_CONTROL_TICKER`` that an empty answer is a real non-payer.
+
+    OpenBB raises ``No dividend data found`` both for genuine non-payers and when the
+    underlying yfinance request fails over a broken network. Fetching the control ticker
+    (SPY) directly from the vendor separates the two: if SPY returns dividend rows, the
+    vendor is reachable and ``ticker`` truly has no dividends. If ``ticker`` is SPY itself
+    or the control call returns empty/raises, treat the call as an outage.
+
+    Args:
+        ticker: Equity ticker whose dividend fetch came back empty.
+
+    Returns:
+        True when the vendor is healthy and ``ticker`` can be cached as a non-payer.
+    """
+    if ticker.upper() == DIVIDEND_CONTROL_TICKER:
+        return False
+    try:
+        control = obb.equity.fundamental.dividends(
+            symbol=DIVIDEND_CONTROL_TICKER, provider="yfinance"
+        ).to_df()
+        return not control.empty
+    except Exception as exc:  # noqa: BLE001 — any failure on the control ticker means vendor outage
+        logger.warning(
+            "Dividend control check for %s failed while verifying %s: %s",
+            DIVIDEND_CONTROL_TICKER,
+            ticker,
+            exc,
+        )
+        return False
+
+
+def _fetch_vendor_schedule(ticker: str) -> tuple[SavedDividendsResult, bool]:
+    """Fetch one ticker's dividend history from OpenBB and say whether it may be cached.
+
+    Three outcomes are possible. A normal response is cacheable. An empty response, or
+    OpenBB's ``No dividend data found`` error, is verified against ``DIVIDEND_CONTROL_TICKER``
+    (SPY): if SPY returns rows, the ticker truly has no dividends and the zero schedule is
+    cacheable. If SPY fails or is empty, or if any other exception is raised, the call is
+    treated as a vendor failure. The zero schedule returned in that case only stands in for
+    the current call and is not cached, because a cached zero would hide real dividends for
+    up to seven days. A critical log entry is written for that case.
+
+    Args:
+        ticker: Equity ticker passed to ``obb.equity.fundamental.dividends``.
+
+    Returns:
+        Tuple of the schedule payload and a flag that is True when the payload may be
+        stored in the dividend cache.
+    """
+    try:
+        div_history = obb.equity.fundamental.dividends(
+            symbol=ticker, provider="yfinance"
+        ).to_df()
+        if div_history.empty:
+            if _confirm_no_dividends(ticker):
+                logger.info(
+                    "Confirmed no dividend rows for %s (control %s healthy); caching zero schedule.",
+                    ticker,
+                    DIVIDEND_CONTROL_TICKER,
+                )
+                return _zero_schedule(ticker), True
+            log_critical_issue(
+                "OpenBB dividend fetch returned empty and control ticker failed; treating as outage and not caching zeros.",
+                source="trade.datamanager.market_data_helpers.dividends._fetch_vendor_schedule",
+                extra={"ticker": ticker, "control_ticker": DIVIDEND_CONTROL_TICKER, "reason": "empty_frame"},
+            )
+            logger.warning(
+                "Empty dividend frame for %s and control %s failed; returning uncached zeros.",
+                ticker,
+                DIVIDEND_CONTROL_TICKER,
+            )
+            return _zero_schedule(ticker), False
+        div_history.set_index("ex_dividend_date", inplace=True)
+        div_history["amount"] = div_history["amount"].astype(float)
+        div_history.index = pd.to_datetime(div_history.index)
+        return (
+            SavedDividendsResult(
+                symbol=ticker,
+                historicals=div_history["amount"],
+                resampled_timeseries=None,
+                last_updated=datetime.now(),
+            ),
+            True,
+        )
+    except Exception as exc:  # noqa: BLE001 — every vendor failure is classified here
+        if NO_DIVIDEND_DATA_MARKER in str(exc) and _confirm_no_dividends(ticker):
+            ## OpenBB raises for a ticker with no dividend history, and control SPY confirmed vendor health.
+            logger.info(
+                "Confirmed no dividend history for %s (control %s healthy); caching zero schedule.",
+                ticker,
+                DIVIDEND_CONTROL_TICKER,
+            )
+            return _zero_schedule(ticker), True
+        log_critical_issue(
+            "OpenBB dividend fetch failed; returning zero dividends for this call only and not caching them.",
+            source="trade.datamanager.market_data_helpers.dividends._fetch_vendor_schedule",
+            extra={"ticker": ticker, "error_type": type(exc).__name__, "error": str(exc)[:500]},
+        )
+        logger.warning("Dividend fetch failed for %s: %s", ticker, exc)
+        return _zero_schedule(ticker), False
+
+
+def _get_div_schedule_with_status(
+    ticker: str,
+    filter_specials: Optional[bool] = None,
+) -> tuple[pd.Series, bool]:
+    """Return a ticker's dividend schedule and whether that schedule may be cached.
+
+    Works like ``get_div_schedule`` and also reports whether the schedule is a real answer
+    or a placeholder for a failed vendor call. Any caller that keeps its own persistent
+    cache, such as ``MarketTimeseries``, must skip its cache write when the flag is False.
+
+    Args:
+        ticker: Equity ticker.
+        filter_specials: When True, drop amounts ``>= 7.5``. Defaults to
+            ``OptionDataConfig().filter_out_special_dividends``.
+
+    Returns:
+        Tuple of dividend amounts indexed by ex-dividend date (sorted ascending) and the
+        cacheable flag. The flag is True for a cache hit and for any fetch that was not a
+        vendor failure.
+    """
+    ## We're going to use a multi-level dividend retrieval. CustomCache is on disk cache
+    ## 1. We first check if the symbol is in the on disk DIVIDEND_CACHE
+    ## 2. If not, we fetch from yfinance via openbb and store in DIVIDEND_CACHE and save with last_updated
+    ##    A failed fetch is returned for this call only and is not stored (see _fetch_vendor_schedule)
+    ## 3. If in cache, we retrieve from cache, but still check last_updated.
+    ##    We will use a weekly update policy to refresh dividends
+    ## 4. Return the dividend schedule DataFrame
+
+    if filter_specials is None:
+        filter_specials = OptionDataConfig().filter_out_special_dividends
+
+    key = (ticker, filter_specials)
+    if not get_enable_caching():
+        dividends_data, cacheable = _fetch_vendor_schedule(ticker)
+    elif key not in DIVIDEND_CACHE:
+        dividends_data, cacheable = _fetch_vendor_schedule(ticker)
+        if cacheable:
+            DIVIDEND_CACHE[key] = dividends_data
+    else:
+        logger.info("Ticker %s found in dividend cache.", ticker)
+        dividends_data: SavedDividendsResult = DIVIDEND_CACHE[key]
+        cacheable = True
+        if (datetime.now() - dividends_data.last_updated).days > 7:
+            del DIVIDEND_CACHE[key]
+            return _get_div_schedule_with_status(ticker, filter_specials=filter_specials)
+
+    if filter_specials:
+        dividends_data.historicals = dividends_data.historicals[
+            dividends_data.historicals < 7.5
+        ]
+
+    return dividends_data.historicals.sort_index(), cacheable
+
+
 def get_div_schedule(
     ticker: str,
     filter_specials: Optional[bool] = None,
 ) -> pd.Series:
     """Fetch the dividend schedule for a ticker (cached, weekly refresh).
+
+    A failed vendor fetch returns zeros for that call only and is not cached, so the next
+    call retries the vendor. See ``_fetch_vendor_schedule`` for the classification.
 
     Args:
         ticker: Equity ticker.
@@ -197,63 +394,38 @@ def get_div_schedule(
     Returns:
         Dividend amounts indexed by ex-dividend date, sorted ascending.
     """
-    ## We're going to use a multi-level dividend retrieval. CustomCache is on disk cache
-    ## 1. We first check if the symbol is in the on disk DIVIDEND_CACHE
-    ## 2. If not, we fetch from yfinance via openbb and store in DIVIDEND_CACHE and save with last_updated
-    ## 3. If in cache, we retrieve from cache, but still check last_updated.
-    ##    We will use a weekly update policy to refresh dividends
-    ## 4. Return the dividend schedule DataFrame
+    series, _ = _get_div_schedule_with_status(ticker, filter_specials=filter_specials)
+    return series
 
-    if filter_specials is None:
-        filter_specials = OptionDataConfig().filter_out_special_dividends
 
-    def _fetch_from_source() -> SavedDividendsResult:
-        try:
-            div_history = obb.equity.fundamental.dividends(
-                symbol=ticker, provider="yfinance"
-            ).to_df()
-            div_history.set_index("ex_dividend_date", inplace=True)
-            div_history["amount"] = div_history["amount"].astype(float)
-            div_history.index = pd.to_datetime(div_history.index)
-            return SavedDividendsResult(
-                symbol=ticker,
-                historicals=div_history["amount"],
-                resampled_timeseries=None,
-                last_updated=datetime.now(),
-            )
-        except Exception:  # noqa: BLE001 — vendor miss → synthetic zero schedule
-            div_history = pd.DataFrame(
-                {"amount": [0]},
-                index=pd.bdate_range(
-                    start="2001-01-01", end=datetime.now(), freq="1Q"
-                ),
-            )
-            return SavedDividendsResult(
-                symbol=ticker,
-                historicals=div_history["amount"],
-                resampled_timeseries=None,
-                last_updated=datetime.now(),
-            )
+def get_daily_dividends_with_cache_status(
+    ticker: str,
+    start: Union[DATE_HINT, str],
+    end: Union[DATE_HINT, str],
+) -> tuple[pd.Series, bool]:
+    """Return daily dividends on ``[start, end]`` and whether they may be cached.
 
-    key = (ticker, filter_specials)
-    if not get_enable_caching():
-        dividends_data = _fetch_from_source()
-    elif key not in DIVIDEND_CACHE:
-        dividends_data = _fetch_from_source()
-        DIVIDEND_CACHE[key] = dividends_data
-    else:
-        logger.info("Ticker %s found in dividend cache.", ticker)
-        dividends_data: SavedDividendsResult = DIVIDEND_CACHE[key]
-        if (datetime.now() - dividends_data.last_updated).days > 7:
-            del DIVIDEND_CACHE[key]
-            return get_div_schedule(ticker, filter_specials=filter_specials)
+    Gives the same series as ``get_daily_dividends_timeseries`` and adds the cacheable
+    flag from the vendor fetch. ``MarketTimeseries`` uses the flag so that a failed fetch
+    is returned to its caller but is never written into its persistent dividend cache.
 
-    if filter_specials:
-        dividends_data.historicals = dividends_data.historicals[
-            dividends_data.historicals < 7.5
-        ]
+    Args:
+        ticker: Equity ticker.
+        start: Inclusive window start.
+        end: Inclusive window end.
 
-    return dividends_data.historicals.sort_index()
+    Returns:
+        Tuple of daily dividend amounts indexed by business day (may be all zeros) and the
+        cacheable flag.
+    """
+    div_series, cacheable = _get_div_schedule_with_status(ticker)
+    daily_div_series = resample_dividends_to_daily(
+        div_series,
+        grid_start=start,
+        grid_end=end,
+    )
+    ## Grid already matches the window; keep label-based clip for safety.
+    return daily_div_series[start:end], cacheable
 
 
 def get_daily_dividends_timeseries(
@@ -275,11 +447,5 @@ def get_daily_dividends_timeseries(
     Returns:
         Daily dividend amounts indexed by business day (may be all zeros).
     """
-    div_series = get_div_schedule(ticker)
-    daily_div_series = resample_dividends_to_daily(
-        div_series,
-        grid_start=start,
-        grid_end=end,
-    )
-    ## Grid already matches the window; keep label-based clip for safety.
-    return daily_div_series[start:end]
+    series, _ = get_daily_dividends_with_cache_status(ticker, start=start, end=end)
+    return series
