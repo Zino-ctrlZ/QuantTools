@@ -70,6 +70,10 @@ class EngineConfig(FrozenBaseConfig):
         default=False,
         description="When True, run type checks when events are scheduled.",
     )
+    wipeout_floor: float = Field(
+        default=0.0,
+        description="If equity falls to this level or below, close everything and stop.",
+    )
 
     def __post_init__(self) -> None:
         """Reject invalid capital and cost settings.

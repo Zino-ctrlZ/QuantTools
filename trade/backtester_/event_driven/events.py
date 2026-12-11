@@ -124,3 +124,45 @@ class FillEvent(Event):
     bar_index: int
     close_reason: Optional[CloseReason] = None
     priority: ClassVar[int] = 40
+
+
+@dataclass(frozen=True)
+class StopEvent(Event):
+    """Signal from a safety guard to stop the backtest after today.
+
+    Attributes:
+        reason: Short explanation of why the run stopped (e.g. ``"wipeout"``).
+    """
+
+    reason: str
+    priority: ClassVar[int] = 50
+
+
+def validate_event(event: Event) -> None:
+    """Validate an event's field types when ``EngineConfig.validate_events`` is True.
+
+    Args:
+        event: Scheduled event to check.
+
+    Raises:
+        TypeError: If ``event`` is not an ``Event`` or any field has the wrong type.
+    """
+    from dataclasses import fields
+    from typing import get_type_hints
+
+    from typeguard import TypeCheckError, check_type
+
+    if not isinstance(event, Event):
+        raise TypeError(f"Expected Event instance, got {type(event).__name__}")
+    hints = get_type_hints(type(event))
+    for field_info in fields(event):
+        expected = hints.get(field_info.name)
+        if expected is None:
+            continue
+        value = getattr(event, field_info.name)
+        try:
+            check_type(value, expected)
+        except TypeCheckError as exc:
+            raise TypeError(
+                f"{type(event).__name__}.{field_info.name}: {exc}"
+            ) from exc

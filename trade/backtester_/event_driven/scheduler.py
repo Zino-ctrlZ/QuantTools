@@ -18,7 +18,7 @@ from typing import List, NamedTuple, Optional
 
 import pandas as pd
 
-from trade.backtester_.event_driven.events import Event
+from trade.backtester_.event_driven.events import Event, validate_event
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger(__name__)
@@ -43,10 +43,15 @@ class HeapItem(NamedTuple):
 class EventScheduler:
     """Ordered to-do list of events for one run."""
 
-    def __init__(self) -> None:
-        """Start with an empty heap."""
+    def __init__(self, *, validate_events: bool = False) -> None:
+        """Start with an empty heap.
+
+        Args:
+            validate_events: When True, validate each event's field types on push.
+        """
         self._heap: List[HeapItem] = []
         self._seq = 0
+        self._validate_events = bool(validate_events)
 
     def reset(self) -> None:
         """Clear all scheduled events."""
@@ -59,6 +64,8 @@ class EventScheduler:
         Args:
             event: Event already stamped with ``event_id`` and ``datetime``.
         """
+        if self._validate_events:
+            validate_event(event)
         heapq.heappush(
             self._heap,
             HeapItem(

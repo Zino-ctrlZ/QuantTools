@@ -33,6 +33,7 @@ from trade.backtester_._strategy import StrategyBase
 from trade.backtester_.event_driven.adapters import BookSource, as_book
 from trade.backtester_.event_driven.actors.base import Actor, RunContext
 from trade.backtester_.event_driven.actors.broker import FillBroker
+from trade.backtester_.event_driven.actors.guards import WipeoutGuard
 from trade.backtester_.event_driven.actors.order_planner import OrderPlanner
 from trade.backtester_.event_driven.actors.portfolio_manager import PortfolioManager
 from trade.backtester_.event_driven.actors.signal_source import BookSignalSource, StrategySync
@@ -40,13 +41,14 @@ from trade.backtester_.event_driven.cash import SharedCash, build_shared_cash
 from trade.backtester_.event_driven.config import EngineConfig
 from trade.backtester_.event_driven.delay import SignalDelayBag
 from trade.backtester_.event_driven.enums import CloseReason, Stage
-from trade.backtester_.event_driven.events import Event
+from trade.backtester_.event_driven.events import Event, StopEvent
 from trade.backtester_.event_driven.ids import StrategyKey
 from trade.backtester_.event_driven.journal import Journal
 from trade.backtester_.event_driven.market_data import MarketData, StrategyBarsLoader
 from trade.backtester_.event_driven.pipeline import PipelineSpec
 from trade.backtester_.event_driven.portfolio import Portfolio, TradeLedger
 from trade.backtester_.event_driven.recorder import ViewDayRecorder
+from trade.backtester_.event_driven.routing import BookRouting, DirectRouting
 from trade.backtester_.event_driven.scheduler import EventScheduler
 from trade.backtester_.simulator.core import SimulationResult
 from trade.backtester_.simulator.result_builder import ResultBuilder
@@ -56,7 +58,7 @@ from trade.helpers.helper import to_datetime
 
 logger = setup_logger(__name__)
 
-_STAGES: Tuple[Stage, ...] = (Stage.REVALUE, Stage.SIGNALS, Stage.END_OF_DAY)
+_STAGES: Tuple[Stage, ...] = (Stage.REVALUE, Stage.SIGNALS, Stage.SAFETY, Stage.END_OF_DAY)
 
 
 def _fixed_children_from(source: BookSource) -> Optional[Dict[str, StrategyBase]]:
@@ -161,7 +163,7 @@ class EventDrivenBacktest:
         )
         ledger = TradeLedger()
         portfolio = Portfolio(cash, ledger, initial_capital=self.config.initial_cash, strategy_keys=keys)
-        scheduler = EventScheduler()
+        scheduler = EventScheduler(validate_events=self.config.validate_events)
         daily = ViewDayRecorder(keys, track_exposure=True)
         journal = Journal(daily)
         sync = StrategySync(strategies)
@@ -184,22 +186,28 @@ class EventDrivenBacktest:
         seed_ts = pd.Timestamp(market.calendar[0] - pd.tseries.offsets.BDay(1))
         journal.record_day(seed_ts, portfolio)
 
+        stopped = False
         for ts in market.calendar:
             ctx.today = ts
             for stage in _STAGES:
-                self._run_stage(stage, ctx, pipeline, journal)
+                if self._run_stage(stage, ctx, pipeline, journal):
+                    stopped = True
             journal.record_day(ts, portfolio)
+            if stopped:
+                logger.info("EventDrivenBacktest.run stopped early date=%s", ts.date())
+                break
 
-        ## Finalize: flatten leftovers and rewrite the last daily row.
-        last = market.calendar[-1]
-        ctx.today = last
-        open_keys = list(portfolio.positions)
-        if open_keys:
-            index_by_key = {k: portfolio.positions[k].last_index for k in open_keys}
-            portfolio.close_all_prices(last, reason=CloseReason.FINALIZE)
-            for key in open_keys:
-                sync.close_action(key, index=index_by_key[key])
-            journal.replace_last_day(last, portfolio)
+        ## Only finalize when the loop ran to the end (not after a wipeout stop).
+        if not stopped:
+            last = market.calendar[-1]
+            ctx.today = last
+            open_keys = list(portfolio.positions)
+            if open_keys:
+                index_by_key = {k: portfolio.positions[k].last_index for k in open_keys}
+                portfolio.close_all_prices(last, reason=CloseReason.FINALIZE)
+                for key in open_keys:
+                    sync.close_action(key, index=index_by_key[key])
+                journal.replace_last_day(last, portfolio)
 
         for strategy in strategies.values():
             strategy.reset_strategy_state()
@@ -259,6 +267,11 @@ class EventDrivenBacktest:
             if spec is not None and spec.portfolio_manager is not None
             else PortfolioManager(portfolio, market, sync)
         )
+        routing = (
+            BookRouting(book, strategies, market, portfolio, cash)
+            if self._fixed_children is None
+            else DirectRouting(market)
+        )
         signal_source: Actor = (
             spec.signal_source
             if spec is not None and spec.signal_source is not None
@@ -269,6 +282,7 @@ class EventDrivenBacktest:
                 portfolio,
                 sync,
                 delays,
+                routing=routing,
             )
         )
         planner: Actor = (
@@ -281,8 +295,9 @@ class EventDrivenBacktest:
             if spec is not None and spec.broker is not None
             else FillBroker(portfolio, market, cash)
         )
+        guard: Actor = WipeoutGuard(portfolio, sync, wipeout_floor=self.config.wipeout_floor)
         extras = spec.extras if spec is not None else ()
-        actors = (manager, signal_source, planner, broker) + tuple(extras)
+        actors = (manager, signal_source, planner, broker, guard) + tuple(extras)
         logger.info(
             "pipeline compose path=slots n=%s types=%s",
             len(actors),
@@ -316,12 +331,16 @@ class EventDrivenBacktest:
         ctx: RunContext,
         pipeline: ActorPipeline,
         journal: Journal,
-    ) -> None:
+    ) -> bool:
         """Run one stage with lazy producers and one-at-a-time drain.
 
         An actor may yield several events lazily. Consequences of the first are
         fully drained before the next yield is requested.
+
+        Returns:
+            True if a ``StopEvent`` was emitted during this stage.
         """
+        stopped = False
 
         ## Start walking through ordered actors
         for actor in pipeline.actors:
@@ -336,30 +355,41 @@ class EventDrivenBacktest:
             iterator: Iterator[Event] = iter(produced)
             while True:
                 ## Drain everything due before asking for the next produced event.
-                self._drain_due(ctx, pipeline, journal)
+                if self._drain_due(ctx, pipeline, journal):
+                    stopped = True
                 try:
                     event = next(iterator)
                 except StopIteration:
                     break
+                if isinstance(event, StopEvent):
+                    stopped = True
                 journal.log_event(event)
                 ctx.scheduler.push(event)
-            self._drain_due(ctx, pipeline, journal)
+            if self._drain_due(ctx, pipeline, journal):
+                stopped = True
+        return stopped
 
     def _drain_due(
         self,
         ctx: RunContext,
         pipeline: ActorPipeline,
         journal: Journal,
-    ) -> None:
+    ) -> bool:
         """Pop and handle every event due today, pushing follow-ons onto the heap."""
+        stopped = False
         while ctx.scheduler.has_due(ctx.today):
             event = ctx.scheduler.pop_due(ctx.today)
             if event is None:
                 break
+            if isinstance(event, StopEvent):
+                stopped = True
             for actor in pipeline.listeners.get(type(event), ()):
                 follow = actor.on_event(event, ctx)
                 if follow is None:
                     continue
                 for child in follow:
+                    if isinstance(child, StopEvent):
+                        stopped = True
                     journal.log_event(child)
                     ctx.scheduler.push(child)
+        return stopped

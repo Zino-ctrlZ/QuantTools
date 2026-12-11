@@ -24,6 +24,7 @@ from trade.backtester_.event_driven.enums import CashReason, CloseReason, Direct
 from trade.backtester_.event_driven.ids import SignalID, StrategyKey
 from trade.backtester_.simulator.core import (
     MarkPoint,
+    PortfolioContext,
     TradeRecord,
     extremes_from_mark_path,
 )
@@ -169,6 +170,27 @@ class Portfolio:
     def trades(self) -> Dict[StrategyKey, List[TradeRecord]]:
         """Trade ledger view."""
         return self._ledger.trades
+
+    def context(self, ts: pd.Timestamp) -> PortfolioContext:
+        """Read-only portfolio snapshot for book hooks.
+
+        Args:
+            ts: Current bar date.
+
+        Returns:
+            ``PortfolioContext`` matching ``Simulator``'s ``Broker.context``.
+        """
+        by_ticker: Dict[str, List[StrategyKey]] = {}
+        for key, pos in self._positions.items():
+            by_ticker.setdefault(pos.ticker, []).append(key)
+        return PortfolioContext(
+            date=ts,
+            equity=self.equity,
+            cash=self.cash,
+            gross_exposure=self.gross_exposure,
+            open_keys=tuple(self._positions),
+            open_by_ticker={t: tuple(k) for t, k in by_ticker.items()},
+        )
 
     @property
     def market_value(self) -> float:

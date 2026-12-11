@@ -27,10 +27,12 @@ from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_.event_driven.actors.base import RunContext, SignalSourceBase
 from trade.backtester_.event_driven.delay import PendingSignal, SignalDelayBag
 from trade.backtester_.event_driven.enums import PositionEffect, Stage
-from trade.backtester_.event_driven.events import Event, SignalEvent
+from trade.backtester_.event_driven.events import Event
 from trade.backtester_.event_driven.ids import SignalID, StrategyKey
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.portfolio import Portfolio
+from trade.backtester_.event_driven.routing.base import SignalRouting
+from trade.backtester_.event_driven.routing.direct import DirectRouting
 from trade.backtester_.systematic import SystematicMultiAsset
 from trade.helpers.Logging import setup_logger
 
@@ -106,8 +108,9 @@ class BookSignalSource(SignalSourceBase):
         portfolio: Portfolio,
         sync: StrategySync,
         delays: SignalDelayBag,
+        routing: Optional[SignalRouting] = None,
     ) -> None:
-        """Wire the book, live children, market data, sync helper, and delay bag.
+        """Wire the book, live children, market data, sync helper, delay bag, and routing.
 
         Args:
             book: Signal authority (``generate_signals_on_date``).
@@ -116,6 +119,7 @@ class BookSignalSource(SignalSourceBase):
             portfolio: Live portfolio (to know what is open).
             sync: Strategy sync helper (owned here; shared with the manager).
             delays: Engine-owned ``tplusn`` queue (created once per run).
+            routing: Signal admission policy; defaults to ``DirectRouting``.
         """
         self._book = book
         self._strategies = dict(strategies)
@@ -123,6 +127,7 @@ class BookSignalSource(SignalSourceBase):
         self._portfolio = portfolio
         self.sync = sync
         self._delays = delays
+        self._routing: SignalRouting = routing if routing is not None else DirectRouting(market)
 
     def listens_to(self) -> List[Type[Event]]:
         """Signal source reacts to stages only."""
@@ -209,26 +214,8 @@ class BookSignalSource(SignalSourceBase):
         items: List[PendingSignal],
         ctx: RunContext,
     ) -> Iterator[Event]:
-        """Yield SignalEvents for a batch; closes before opens."""
-        closes = [item for item in items if item.pos_effect is PositionEffect.CLOSE]
-        opens = [item for item in items if item.pos_effect is PositionEffect.OPEN]
-        for item in closes + opens:
-            fill_i = self._market.bar_index(item.key, ctx.today)
-            if fill_i is None:
-                logger.info("BookSignalSource drop no bar key=%s date=%s", item.key, ctx.today.date())
-                continue
-            yield SignalEvent(
-                event_id=ctx.alloc_id(),
-                parent_event_id=None,
-                datetime=ctx.today,
-                strategy_key=str(item.key),
-                ticker=item.ticker,
-                pos_effect=item.pos_effect,
-                side=item.side,
-                signal_id=item.signal_id,
-                multiplier=item.multiplier,
-                bar_index=int(fill_i),
-            )
+        """Delegate batch admission and ordering to the configured ``SignalRouting``."""
+        return self._routing.route_batch(items, ctx)
 
     @staticmethod
     def _pick(open_decision: TradeDecision, close_decision: TradeDecision) -> Optional[TradeDecision]:

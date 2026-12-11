@@ -31,6 +31,7 @@ class CloseReason(str, Enum):
 
     SIGNAL = "signal"
     FINALIZE = "finalize"
+    WIPEOUT = "wipeout"
 
 
 class Direction(str, Enum):
@@ -52,9 +53,11 @@ class Stage(str, Enum):
 
     REVALUE: Mark open positions to today's close before trading.
     SIGNALS: Ask strategies what to do; turn decisions into events.
+    SAFETY: Run circuit breakers such as ``WipeoutGuard``.
     END_OF_DAY: Check the books and save the daily snapshot.
     """
 
     REVALUE = "revalue"
     SIGNALS = "signals"
+    SAFETY = "safety"
     END_OF_DAY = "end_of_day"
