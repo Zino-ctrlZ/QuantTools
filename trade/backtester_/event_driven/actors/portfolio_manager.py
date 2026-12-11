@@ -1,0 +1,84 @@
+"""Only writer of the portfolio: fills, marks, and end-of-day checks.
+
+Core Classes:
+    PortfolioManager: Stock-path steward; subclasses ``PortfolioManagerBase``.
+"""
+
+from __future__ import annotations
+
+from typing import Dict, Iterator, List, Optional, Type
+
+from trade.backtester_.event_driven.actors.base import PortfolioManagerBase, RunContext
+from trade.backtester_.event_driven.actors.signal_source import StrategySync
+from trade.backtester_.event_driven.enums import Direction, Stage
+from trade.backtester_.event_driven.events import Event, FillEvent
+from trade.backtester_.event_driven.market_data import MarketData
+from trade.backtester_.event_driven.portfolio import Portfolio
+from trade.backtester_.event_driven.ids import StrategyKey
+from trade.helpers.Logging import setup_logger
+
+logger = setup_logger(__name__)
+
+
+class PortfolioManager(PortfolioManagerBase):
+    """Apply fills, sync strategy state, mark positions, check books."""
+
+    def __init__(
+        self,
+        portfolio: Portfolio,
+        market: MarketData,
+        sync: StrategySync,
+    ) -> None:
+        """Wire the writable portfolio and helpers.
+
+        Args:
+            portfolio: Only portfolio this manager mutates.
+            market: Read-only marks.
+            sync: Strategy open/close sync (from the signal source).
+        """
+        self._portfolio = portfolio
+        self._market = market
+        self._sync = sync
+
+    def listens_to(self) -> List[Type[Event]]:
+        """Handle fill events."""
+        return [FillEvent]
+
+    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[Event]]:
+        """REVALUE marks; END_OF_DAY checks books."""
+        if stage is Stage.REVALUE:
+            marks: Dict[StrategyKey, tuple[float, int]] = {}
+            for key in list(self._portfolio.positions):
+                price = self._market.close(key, ctx.today)
+                index = self._market.bar_index(key, ctx.today)
+                if price is None or index is None:
+                    continue
+                marks[key] = (float(price), int(index))
+            if marks:
+                self._portfolio.mark(ctx.today, marks)
+            return None
+        if stage is Stage.END_OF_DAY:
+            self._portfolio.check_books()
+            return None
+        return None
+
+    def on_event(self, event: Event, ctx: RunContext) -> Optional[Iterator[Event]]:
+        """Apply a fill and sync the strategy (simulator open/close order)."""
+        if not isinstance(event, FillEvent):
+            return None
+        key = StrategyKey(event.strategy_key)
+        if event.direction is Direction.BUY:
+            ## Strategy state first so entry_info sees the open; then books + trade row.
+            entry_info = self._sync.open_action(
+                key,
+                index=event.bar_index,
+                side=1,
+                signal_id=event.signal_id,
+                entry_price=event.price,
+            )
+            self._portfolio.apply_fill(event, entry_info=entry_info)
+        else:
+            ## Book the close, then clear strategy state (matches ExecutionEngine).
+            self._portfolio.apply_fill(event)
+            self._sync.close_action(key, index=event.bar_index)
+        return None
