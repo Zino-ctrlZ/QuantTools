@@ -62,6 +62,42 @@ def test_legacy_default_grid_start_still_1999_when_omitted() -> None:
     assert daily.index.min().strftime("%Y-%m-%d") >= DIVIDEND_DAILY_GRID_START
 
 
+def test_irregular_cadence_carries_last_amount_forward() -> None:
+    """An irregular schedule must not raise a KeyError and must keep the last amount.
+
+    Prints spaced 10 days apart fall outside every known cadence band, so
+    ``infer_frequency`` labels the schedule ``irregular``. Before the fix that label had no
+    ``FREQ_MAP`` entry and the resampler raised ``KeyError: 'irregular'``.
+    """
+    idx = pd.DatetimeIndex(["2019-01-01", "2019-01-11", "2019-01-21", "2019-01-31", "2019-02-10"])
+    divs = pd.Series(0.5, index=idx, name="amount")
+    daily = resample_dividends_to_daily(
+        divs,
+        grid_start="2019-02-11",
+        grid_end="2019-03-29",
+    )
+    assert not daily.empty
+    assert (daily == 0.5).all(), "The last amount must carry forward, not drop to zero."
+
+
+def test_two_payment_history_is_not_carried_forward_after_discontinuation() -> None:
+    """Two prints are a quarterly cadence, so discontinuation still applies after the last print.
+
+    Before the fix, the NaN first gap tied with the one real gap, so the label fell to
+    ``irregular``. That skipped the discontinuation test and carried 0.5 forward to the end of
+    the grid. A quarterly label keeps the 0.5 between the two prints and zeros it afterwards.
+    """
+    idx = pd.DatetimeIndex(["2019-01-15", "2019-04-15"])
+    divs = pd.Series(0.5, index=idx, name="amount")
+    daily = resample_dividends_to_daily(
+        divs,
+        grid_start="2019-01-02",
+        grid_end="2019-12-31",
+    )
+    assert (daily.loc["2019-01-15":"2019-04-15"] == 0.5).all()
+    assert (daily.loc["2019-04-16":"2019-12-31"] == 0.0).all(), "Dividends must stop after the last print."
+
+
 def test_empty_schedule_zero_fills_request_window() -> None:
     """Empty vendor schedules still produce a zero B-day series for the window."""
     empty = pd.Series(dtype=float)

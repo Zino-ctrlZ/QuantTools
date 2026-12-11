@@ -105,6 +105,10 @@ def resample_dividends_to_daily(
     When ``grid_start`` / ``grid_end`` are omitted, falls back to
     ``DIVIDEND_DAILY_GRID_START`` → today for backward compatibility.
 
+    An irregular schedule (no steady cadence) has no period to test discontinuation
+    against. Its last amount is carried forward and a warning is logged, so the call
+    never raises for that reason.
+
     Args:
         div_series: Historical dividend amounts indexed by ex-dividend date.
         buffer: Extra day buffer added to inferred payment cadence for the
@@ -153,8 +157,19 @@ def resample_dividends_to_daily(
     freq = infer_frequency(cleaned)
     if freq is None:
         raise ValueError("Could not infer frequency.")
-    freq_days = FREQ_MAP[freq] * 30  # Approximate to days
-    freq_days += buffer
+    ## An irregular schedule has no period to test discontinuation against, and FREQ_MAP has no
+    ## entry for it. Carry the last amount forward (as a live regular schedule does) and skip the test.
+    irregular_cadence = freq == "irregular"
+    if irregular_cadence:
+        logger.warning(
+            "Irregular dividend cadence; carrying last amount forward. first=%s last=%s n=%s",
+            first_div_date.date(),
+            last_div_date.date(),
+            len(cleaned),
+        )
+    else:
+        freq_days = FREQ_MAP[freq] * 30  # Approximate to days
+        freq_days += buffer
 
     ## Resample sparse prints to business days, then extend through as-of today
     ## so discontinuation uses the same policy as the legacy 1999→today path.
@@ -166,7 +181,7 @@ def resample_dividends_to_daily(
         pd.date_range(start=resampled.index[0], end=extend_end, freq="1b")
     )
     days_since_last_div = (today_ts - last_div_date).days
-    dividends_discontinued = days_since_last_div > freq_days
+    dividends_discontinued = (not irregular_cadence) and days_since_last_div > freq_days
     if dividends_discontinued:
         logger.info("Filling with zeros as dividends seem to be discontinued.")
         resampled.loc[last_div_date + timedelta(days=1) : extend_end] = 0.0

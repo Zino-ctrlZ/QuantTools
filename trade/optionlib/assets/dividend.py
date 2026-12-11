@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import List, Tuple, Union, Any, Iterable
+from typing import List, Optional, Tuple, Union, Any, Iterable
 import math
 from dateutil.rrule import rrule, MONTHLY
 from dateutil.relativedelta import relativedelta
@@ -29,6 +29,11 @@ FREQ_MAP = {
     "annual": 12,
     "bimonthly": 2,
 }
+## An irregular history has no FREQ_MAP entry, so it is projected as quarterly instead.
+## Quarterly is the most common US payer cadence. The warning makes the guess visible.
+IRREGULAR_FALLBACK_FREQ = "quarterly"
+## Spacing in days that matches IRREGULAR_FALLBACK_FREQ. Used to size the projection count.
+IRREGULAR_FALLBACK_SPACING_DAYS = 91
 
 
 # Helper Functions
@@ -47,17 +52,87 @@ def classify_frequency(days):
         return "irregular"
 
 
-def infer_frequency(div_history: pd.DataFrame):
+def infer_frequency(div_history: pd.DataFrame) -> Optional[str]:
     """
     Infer the frequency of dividends based on the historical data.
+
+    Each gap between consecutive ex-dates is labelled by ``classify_frequency``, and the
+    most common label wins. The first row has no previous date, so its NaN gap is dropped
+    before counting. Without that drop, a two-payment history would tie between the NaN
+    label and its one real gap, and pandas would break the tie toward ``irregular``.
+
+    The result can be ``irregular`` when the history has no steady cadence. ``FREQ_MAP`` has
+    no irregular entry, so callers that need a ``FREQ_MAP`` key must go through
+    ``_projection_frequency`` instead. A history with fewer than two payments has no gap to
+    label, so the result is None.
+
     div_history: pd.DataFrame - Historical dividend data with datetime index.
-    Returns a string representing the inferred frequency.
+    Returns a string representing the inferred frequency, which may be ``irregular``, or None
+    when there are fewer than two payments.
     """
     date_diffs = div_history.index.to_series().diff()
-    day_diffs = date_diffs.dt.days
-    _ = day_diffs.mode()[0]
+    day_diffs = date_diffs.dt.days.dropna()
+    if day_diffs.empty:
+        return None
     frequency_labels = day_diffs.apply(classify_frequency)
     return frequency_labels.mode()[0]
+
+
+def _projection_frequency(div_history: pd.DataFrame, source: str) -> str:
+    """Return a ``FREQ_MAP`` frequency for the option dividend models, falling back when no steady cadence exists.
+
+    The option models build a ``DividendSchedule`` from this label and look it up in
+    ``FREQ_MAP``, so an ``irregular`` label would raise ``KeyError`` there. An irregular
+    history, or one with fewer than two payments (where ``infer_frequency`` returns None),
+    is therefore projected as ``IRREGULAR_FALLBACK_FREQ`` and a warning is logged.
+    The datamanager resampler does not use this helper. It needs the raw ``irregular`` label
+    to choose its carry-forward branch, and it raises on None.
+
+    Args:
+        div_history: Historical dividend data with a datetime index, sorted by ex-date.
+        source: Name of the calling model, used in the warning message.
+
+    Returns:
+        A key of ``FREQ_MAP``. Never ``irregular`` and never None.
+    """
+    freq = infer_frequency(div_history)
+    if freq is not None and freq != "irregular":
+        return freq
+    logger.warning(
+        "No steady dividend cadence (label=%s); projecting as %s. n_payments=%s source=%s",
+        freq,
+        IRREGULAR_FALLBACK_FREQ,
+        len(div_history),
+        source,
+    )
+    return IRREGULAR_FALLBACK_FREQ
+
+
+def _resolve_projection_cadence(typical_spacing: float, source: str) -> Tuple[float, str]:
+    """Return the spacing in days and the frequency label used to step projected dividends.
+
+    A regular spacing keeps its own label and spacing. An irregular spacing falls back to
+    quarterly steps and the quarterly spacing in days. Both values change together. The
+    projection count is the window length divided by the spacing, so keeping an irregular
+    spacing could size the count too small and silently drop payments.
+
+    Args:
+        typical_spacing: Modal number of days between consecutive payments.
+        source: Name of the calling function, used in the warning message.
+
+    Returns:
+        Tuple of (spacing in days, frequency label) that is always a ``FREQ_MAP`` key.
+    """
+    period_inferred = classify_frequency(typical_spacing)
+    if period_inferred != "irregular":
+        return typical_spacing, period_inferred
+    logger.warning(
+        "Irregular dividend spacing; projecting as %s. spacing_days=%s source=%s",
+        IRREGULAR_FALLBACK_FREQ,
+        typical_spacing,
+        source,
+    )
+    return IRREGULAR_FALLBACK_SPACING_DAYS, IRREGULAR_FALLBACK_FREQ
 
 
 def infer_dividend_growth_rate(
@@ -156,6 +231,9 @@ def project_dividends(
     """
     Project future dividends based on historical data and inferred growth rate.
 
+    An irregular history (no steady spacing) is projected as quarterly steps from the last
+    printed amount, with a warning. See ``_resolve_projection_cadence``.
+
     valuation_date: datetime - The date for valuation purposes.
     expiration_date: datetime - The date when the option expires.
     div_history: pd.DataFrame - Historical dividend data with 'amount' column.
@@ -165,8 +243,8 @@ def project_dividends(
     """
     end_date, valuation_date = format_dates(end_date, valuation_date)
     typical_spacing = div_history.index.to_series().diff().dt.days.mode()[0]
+    typical_spacing, period_inferred = _resolve_projection_cadence(typical_spacing, "project_dividends")
     expected_dividend_size = int((subtract_dates(end_date, valuation_date) // typical_spacing) + 1)
-    period_inferred = classify_frequency(typical_spacing)
     past_divs = div_history.loc[div_history.index.date < valuation_date.date()]
     last_div = past_divs.iloc[-1]["amount"] if not past_divs.empty else 0.0
     last_date = past_divs.index[-1].date() if not past_divs.empty else valuation_date
@@ -196,6 +274,7 @@ def _dual_project_dividends(
     """
     Project future dividends based on historical data and inferred growth rate.
     This function is similar to project_dividends. The difference lies in using historical dividend for dates < today, and projected dividends for dates >= today.
+    An irregular history is projected as quarterly steps, the same as ``project_dividends``.
 
     valuation_date: datetime - The date for valuation purposes.
     expiration_date: datetime - The date when the option expires.
@@ -206,7 +285,7 @@ def _dual_project_dividends(
     """
     end_date, valuation_date = format_dates(end_date, valuation_date)
     typical_spacing = div_history.index.to_series().diff().dt.days.mode()[0]
-    period_inferred = classify_frequency(typical_spacing)
+    typical_spacing, period_inferred = _resolve_projection_cadence(typical_spacing, "_dual_project_dividends")
 
     ## Push back valuation date by period & typical spacing * 2 to capture historical dividends
     new_valuation_date = valuation_date - relativedelta(days=typical_spacing * 8)
@@ -636,7 +715,7 @@ class MarketDividendSchedule(DividendSchedule):
         """
         if div_history.empty:
             return "quarterly"
-        return infer_frequency(div_history)
+        return _projection_frequency(div_history, source=self.__class__.__name__)
 
     def _infer_growth_rate(self, div_history: pd.DataFrame, lookback=8, method="cagr") -> float:
         """
@@ -741,7 +820,7 @@ class MarketContinuousDividends(ContinuousDividendYield):
         """
         if div_history.empty:
             return "quarterly"
-        return infer_frequency(div_history)
+        return _projection_frequency(div_history, source=self.__class__.__name__)
 
 
 # Vectorized Dividend Functions
