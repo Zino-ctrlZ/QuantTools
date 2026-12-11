@@ -15,6 +15,7 @@ from typing import Optional, Union
 from pydantic import ConfigDict, Field
 
 from trade.backtester_.event_driven.config.base import FrozenBaseConfig, pydantic_dataclass
+from trade.backtester_.event_driven.enums import ErrorPolicy, MissingMarkPolicy
 from trade.backtester_.simulator.core import BuyingPowerPolicy
 
 
@@ -73,6 +74,14 @@ class EngineConfig(FrozenBaseConfig):
     wipeout_floor: float = Field(
         default=0.0,
         description="If equity falls to this level or below, close everything and stop.",
+    )
+    error_policy: ErrorPolicy = Field(
+        default=ErrorPolicy.STOP,
+        description="Stop and re-raise on actor error (default) or log and continue.",
+    )
+    missing_mark_policy: MissingMarkPolicy = Field(
+        default=MissingMarkPolicy.CARRY_FORWARD,
+        description="Carry last mark forward with a warning (default) or raise when a held key has no bar.",
     )
 
     def __post_init__(self) -> None:

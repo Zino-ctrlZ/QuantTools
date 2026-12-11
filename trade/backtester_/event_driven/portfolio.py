@@ -15,7 +15,8 @@ Core Dataclasses:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
 
 import pandas as pd
 
@@ -460,3 +461,73 @@ class Portfolio:
                 reason=CashReason.SLIPPAGE,
                 strategy_key=strategy_key,
             )
+
+
+class PortfolioView:
+    """Read-only face of ``Portfolio`` handed to every actor except ``PortfolioManager``.
+
+    Enforces read-only access at runtime: only allow-listed read attributes are
+    exposed, dict views are wrapped in ``MappingProxyType``, and any attempt to
+    set or delete an attribute raises ``AttributeError``.
+    """
+
+    _ALLOWED: FrozenSet[str] = frozenset(
+        {
+            "initial_capital",
+            "strategy_keys",
+            "cash",
+            "equity",
+            "market_value",
+            "gross_exposure",
+            "net_exposure",
+            "long_exposure",
+            "short_exposure",
+            "leverage",
+            "n_open",
+            "positions",
+            "trades",
+            "realized_pnl",
+            "running_pnl",
+            "context",
+        }
+    )
+
+    def __init__(self, portfolio: Portfolio) -> None:
+        """Wrap ``portfolio`` so callers can read without mutating.
+
+        Args:
+            portfolio: Underlying writable portfolio.
+        """
+        object.__setattr__(self, "_portfolio", portfolio)
+
+    def __getattr__(self, name: str) -> Any:
+        """Expose allow-listed read attributes; block everything else."""
+        if name not in self._ALLOWED:
+            raise AttributeError(f"PortfolioView has no read-only attribute {name!r}")
+        portfolio: Portfolio = object.__getattribute__(self, "_portfolio")
+        if name == "positions":
+            return MappingProxyType(portfolio.positions)
+        if name == "trades":
+            return MappingProxyType({k: tuple(v) for k, v in portfolio.trades.items()})
+        if name == "realized_pnl":
+            return MappingProxyType(portfolio.realized_pnl)
+        if name == "n_open":
+            return len(portfolio.positions)
+        if name == "long_exposure":
+            return float(sum(p.market_value for p in portfolio.positions.values() if p.market_value > 0))
+        if name == "short_exposure":
+            return float(sum(abs(p.market_value) for p in portfolio.positions.values() if p.market_value < 0))
+        if name == "net_exposure":
+            return float(portfolio.market_value)
+        if name == "leverage":
+            eq = portfolio.equity
+            return float(portfolio.gross_exposure / eq) if eq > 0 else 0.0
+        return getattr(portfolio, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Block all attribute mutation on the read-only view."""
+        raise AttributeError(f"PortfolioView is read-only; cannot set {name!r}")
+
+    def __delattr__(self, name: str) -> None:
+        """Block all attribute deletion on the read-only view."""
+        raise AttributeError(f"PortfolioView is read-only; cannot delete {name!r}")

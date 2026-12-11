@@ -152,9 +152,16 @@ class BookSignalSource(SignalSourceBase):
 
     def _collect_new(self, ctx: RunContext) -> List[PendingSignal]:
         """Ask the book for today's signals; schedule delayed ones and return immediates."""
+        active_children = {
+            str(key): strategy
+            for key, strategy in self._strategies.items()
+            if self._market.bar_index(key, ctx.today) is not None
+        }
+        if not active_children:
+            return []
         signals = self._book.generate_signals_on_date(
             ctx.today,
-            self._strategies,
+            active_children,
             filter_actionable=True,
         )
         immediate: List[PendingSignal] = []

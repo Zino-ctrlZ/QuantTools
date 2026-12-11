@@ -1,31 +1,32 @@
-"""Event-driven backtester package.
+"""Event-driven backtester public surface.
 
-Builds a day-staged event loop for long-only stocks first, then book rules,
-corporate events, converters, and options. Types for this engine live here;
-an optional ``EventDriven.types`` re-export may come later. Enums and records
-arrive when a step needs them.
-
-This package is not a replacement for ``Simulator``. Overlapping long-only
-stories may optionally cross-check against Simulator for confidence.
-
-Core Classes:
-    EventDrivenBacktest: Day-staged event engine driven by a systematic book.
-    EngineConfig: Run settings (cash, trade size, start date).
-    PipelineSpec: Ready actor overrides (instances or zero-arg callables).
-
-Core Modules:
-    adapters: as_book converter into SystematicMultiAsset.
-    ids: StrategyKey, SignalID (more later).
-    enums: CashReason, CloseReason, Direction, PositionEffect, Stage.
-    config: EngineConfig package (grows like EventDriven/configs).
-    pipeline: Actor wiring overrides.
+Core Exports:
+    EventDrivenBacktest: Day-stage backtest engine.
+    EngineConfig: Frozen run settings.
+    EventDrivenResult: ``SimulationResult`` subclass with event-driven metadata.
+    PipelineSpec: Optional actor overrides for custom runs.
+    PortfolioView: Read-only face of ``Portfolio``.
+    ErrorPolicy: Actor exception handling policy.
+    MissingMarkPolicy: Missing-bar handling policy for held positions.
+    as_book / AdapterError: Input normalization to ``SystematicMultiAsset``.
 """
-
-from __future__ import annotations
 
 from trade.backtester_.event_driven.adapters import AdapterError, as_book
 from trade.backtester_.event_driven.config import EngineConfig
 from trade.backtester_.event_driven.engine import EventDrivenBacktest
+from trade.backtester_.event_driven.enums import ErrorPolicy, MissingMarkPolicy
 from trade.backtester_.event_driven.pipeline import PipelineSpec
+from trade.backtester_.event_driven.portfolio import PortfolioView
+from trade.backtester_.event_driven.result import EventDrivenResult
 
-__all__ = ["AdapterError", "EngineConfig", "EventDrivenBacktest", "PipelineSpec", "as_book"]
+__all__ = [
+    "AdapterError",
+    "EngineConfig",
+    "ErrorPolicy",
+    "EventDrivenBacktest",
+    "EventDrivenResult",
+    "MissingMarkPolicy",
+    "PipelineSpec",
+    "PortfolioView",
+    "as_book",
+]

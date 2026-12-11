@@ -10,8 +10,8 @@ from typing import Dict, Iterator, List, Optional, Type
 
 from trade.backtester_.event_driven.actors.base import PortfolioManagerBase, RunContext
 from trade.backtester_.event_driven.actors.signal_source import StrategySync
-from trade.backtester_.event_driven.enums import Direction, Stage
-from trade.backtester_.event_driven.events import Event, FillEvent
+from trade.backtester_.event_driven.enums import CloseReason, Direction, MissingMarkPolicy, Stage
+from trade.backtester_.event_driven.events import Event, FillEvent, StopEvent
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.portfolio import Portfolio
 from trade.backtester_.event_driven.ids import StrategyKey
@@ -28,6 +28,8 @@ class PortfolioManager(PortfolioManagerBase):
         portfolio: Portfolio,
         market: MarketData,
         sync: StrategySync,
+        *,
+        missing_mark_policy: MissingMarkPolicy = MissingMarkPolicy.CARRY_FORWARD,
     ) -> None:
         """Wire the writable portfolio and helpers.
 
@@ -35,14 +37,16 @@ class PortfolioManager(PortfolioManagerBase):
             portfolio: Only portfolio this manager mutates.
             market: Read-only marks.
             sync: Strategy open/close sync (from the signal source).
+            missing_mark_policy: Carry last price forward with warning, or raise.
         """
         self._portfolio = portfolio
         self._market = market
         self._sync = sync
+        self._missing_mark_policy = missing_mark_policy
 
     def listens_to(self) -> List[Type[Event]]:
-        """Handle fill events."""
-        return [FillEvent]
+        """Handle fill events and wipeout stop events."""
+        return [FillEvent, StopEvent]
 
     def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[Event]]:
         """REVALUE marks; END_OF_DAY checks books."""
@@ -52,6 +56,15 @@ class PortfolioManager(PortfolioManagerBase):
                 price = self._market.close(key, ctx.today)
                 index = self._market.bar_index(key, ctx.today)
                 if price is None or index is None:
+                    if self._missing_mark_policy is MissingMarkPolicy.RAISE:
+                        raise KeyError(
+                            f"Missing mark for held key {key!r} on {ctx.today.date()}"
+                        )
+                    logger.warning(
+                        "PortfolioManager missing mark; carrying forward key=%s date=%s",
+                        key,
+                        ctx.today.date(),
+                    )
                     continue
                 marks[key] = (float(price), int(index))
             if marks:
@@ -63,7 +76,15 @@ class PortfolioManager(PortfolioManagerBase):
         return None
 
     def on_event(self, event: Event, ctx: RunContext) -> Optional[Iterator[Event]]:
-        """Apply a fill and sync the strategy (simulator open/close order)."""
+        """Apply a fill or flatten the book on a wipeout ``StopEvent``."""
+        if isinstance(event, StopEvent):
+            open_keys = list(self._portfolio.positions)
+            if open_keys:
+                index_by_key = {k: self._portfolio.positions[k].last_index for k in open_keys}
+                self._portfolio.close_all_prices(ctx.today, reason=CloseReason.WIPEOUT)
+                for key in open_keys:
+                    self._sync.close_action(key, index=index_by_key[key])
+            return None
         if not isinstance(event, FillEvent):
             return None
         key = StrategyKey(event.strategy_key)

@@ -40,17 +40,17 @@ from trade.backtester_.event_driven.actors.signal_source import BookSignalSource
 from trade.backtester_.event_driven.cash import SharedCash, build_shared_cash
 from trade.backtester_.event_driven.config import EngineConfig
 from trade.backtester_.event_driven.delay import SignalDelayBag
-from trade.backtester_.event_driven.enums import CloseReason, Stage
+from trade.backtester_.event_driven.enums import CloseReason, ErrorPolicy, Stage
 from trade.backtester_.event_driven.events import Event, StopEvent
 from trade.backtester_.event_driven.ids import StrategyKey
 from trade.backtester_.event_driven.journal import Journal
 from trade.backtester_.event_driven.market_data import MarketData, StrategyBarsLoader
 from trade.backtester_.event_driven.pipeline import PipelineSpec
-from trade.backtester_.event_driven.portfolio import Portfolio, TradeLedger
+from trade.backtester_.event_driven.portfolio import Portfolio, PortfolioView, TradeLedger
 from trade.backtester_.event_driven.recorder import ViewDayRecorder
+from trade.backtester_.event_driven.result import EventDrivenResult
 from trade.backtester_.event_driven.routing import BookRouting, DirectRouting
 from trade.backtester_.event_driven.scheduler import EventScheduler
-from trade.backtester_.simulator.core import SimulationResult
 from trade.backtester_.simulator.result_builder import ResultBuilder
 from trade.backtester_.systematic import SystematicMultiAsset
 from trade.helpers.Logging import setup_logger
@@ -128,11 +128,11 @@ class EventDrivenBacktest:
         self.config = config
         self.pipeline_spec = pipeline
 
-    def run(self) -> SimulationResult:
-        """Walk the calendar through stages and return a SimulationResult.
+    def run(self) -> EventDrivenResult:
+        """Walk the calendar through stages and return an EventDrivenResult.
 
         Returns:
-            Simulator-compatible result for the run.
+            Simulator-compatible ``EventDrivenResult`` for the run.
         """
         if self._fixed_children is not None:
             children = self._fixed_children
@@ -163,6 +163,7 @@ class EventDrivenBacktest:
         )
         ledger = TradeLedger()
         portfolio = Portfolio(cash, ledger, initial_capital=self.config.initial_cash, strategy_keys=keys)
+        view = PortfolioView(portfolio)
         scheduler = EventScheduler(validate_events=self.config.validate_events)
         daily = ViewDayRecorder(keys, track_exposure=True)
         journal = Journal(daily)
@@ -170,7 +171,7 @@ class EventDrivenBacktest:
         ## Engine owns the tplusn bag (Simulator OrderManager equivalent).
         delays = SignalDelayBag()
         pipeline = self._freeze_pipeline(
-            self._compose_actors(self._book, strategies, market, portfolio, cash, sync, delays)
+            self._compose_actors(self._book, strategies, market, portfolio, view, cash, sync, delays)
         )
 
         ctx = RunContext(today=market.calendar[0], scheduler=scheduler)
@@ -184,7 +185,7 @@ class EventDrivenBacktest:
 
         ## Flat seed before any fills so day-1 opens do not rewrite starting equity.
         seed_ts = pd.Timestamp(market.calendar[0] - pd.tseries.offsets.BDay(1))
-        journal.record_day(seed_ts, portfolio)
+        journal.record_day(seed_ts, view)
 
         stopped = False
         for ts in market.calendar:
@@ -192,7 +193,7 @@ class EventDrivenBacktest:
             for stage in _STAGES:
                 if self._run_stage(stage, ctx, pipeline, journal):
                     stopped = True
-            journal.record_day(ts, portfolio)
+            journal.record_day(ts, view)
             if stopped:
                 logger.info("EventDrivenBacktest.run stopped early date=%s", ts.date())
                 break
@@ -207,13 +208,13 @@ class EventDrivenBacktest:
                 portfolio.close_all_prices(last, reason=CloseReason.FINALIZE)
                 for key in open_keys:
                     sync.close_action(key, index=index_by_key[key])
-                journal.replace_last_day(last, portfolio)
+                journal.replace_last_day(last, view)
 
         for strategy in strategies.values():
             strategy.reset_strategy_state()
 
         skipped = list(journal.skipped) + list(cash.account.skipped)
-        result = ResultBuilder(
+        base_result = ResultBuilder(
             strategies,
             daily,
             portfolio.trades,
@@ -221,6 +222,10 @@ class EventDrivenBacktest:
             stats_level="full",
             track_exposure=True,
         ).build()
+        result = EventDrivenResult.from_simulation_result(
+            base_result,
+            errors=tuple(journal.errors),
+        )
         logger.info(
             "EventDrivenBacktest.run done trades=%s equity_end=%s",
             result.num_trades,
@@ -234,23 +239,15 @@ class EventDrivenBacktest:
         strategies: Dict[StrategyKey, StrategyBase],
         market: MarketData,
         portfolio: Portfolio,
+        view: PortfolioView,
         cash: SharedCash,
         sync: StrategySync,
         delays: SignalDelayBag,
     ) -> Tuple[Actor, ...]:
         """Merge ``PipelineSpec`` overrides with stock defaults.
 
-        Args:
-            book: Signal authority for ``BookSignalSource``.
-            strategies: Keyed strategies for this run.
-            market: Read-only bars.
-            portfolio: Writable portfolio.
-            cash: Shared cash door.
-            sync: Strategy open/close sync.
-            delays: Engine-owned ``tplusn`` queue for the stock signal source.
-
-        Returns:
-            Ordered actors for the stage walk.
+        Only ``PortfolioManager`` receives the writable ``Portfolio``; every
+        other actor receives the read-only ``PortfolioView``.
         """
         spec = self.pipeline_spec
         if spec is not None and spec.actors is not None:
@@ -261,14 +258,19 @@ class EventDrivenBacktest:
             )
             return spec.actors
 
-        ## Fixed Stage-1 order: revalue steward → signals → plan → fill.
+        ## Fixed Stage-1 order: revalue steward → signals → plan → fill → safety guard.
         manager: Actor = (
             spec.portfolio_manager
             if spec is not None and spec.portfolio_manager is not None
-            else PortfolioManager(portfolio, market, sync)
+            else PortfolioManager(
+                portfolio,
+                market,
+                sync,
+                missing_mark_policy=self.config.missing_mark_policy,
+            )
         )
         routing = (
-            BookRouting(book, strategies, market, portfolio, cash)
+            BookRouting(book, strategies, market, view, cash)
             if self._fixed_children is None
             else DirectRouting(market)
         )
@@ -279,7 +281,7 @@ class EventDrivenBacktest:
                 book,
                 strategies,
                 market,
-                portfolio,
+                view,
                 sync,
                 delays,
                 routing=routing,
@@ -288,14 +290,14 @@ class EventDrivenBacktest:
         planner: Actor = (
             spec.order_planner
             if spec is not None and spec.order_planner is not None
-            else OrderPlanner(cash, portfolio, market)
+            else OrderPlanner(cash, view, market)
         )
         broker: Actor = (
             spec.broker
             if spec is not None and spec.broker is not None
-            else FillBroker(portfolio, market, cash)
+            else FillBroker(view, market, cash)
         )
-        guard: Actor = WipeoutGuard(portfolio, sync, wipeout_floor=self.config.wipeout_floor)
+        guard: Actor = WipeoutGuard(view, wipeout_floor=self.config.wipeout_floor)
         extras = spec.extras if spec is not None else ()
         actors = (manager, signal_source, planner, broker, guard) + tuple(extras)
         logger.info(
@@ -325,6 +327,40 @@ class EventDrivenBacktest:
         listeners = MappingProxyType({event_type: tuple(group) for event_type, group in raw.items()})
         return ActorPipeline(actors=actors, listeners=listeners)
 
+    def _handle_actor_error(
+        self,
+        exc: Exception,
+        *,
+        actor: Actor,
+        ts: pd.Timestamp,
+        stage_or_event: str,
+        event_id: Optional[int],
+        journal: Journal,
+    ) -> None:
+        """Apply ``EngineConfig.error_policy`` when an actor raises."""
+        chain = journal.format_chain(event_id)
+        actor_name = type(actor).__name__
+        if self.config.error_policy is ErrorPolicy.LOG_AND_CONTINUE:
+            logger.error(
+                "Actor error ignored (LOG_AND_CONTINUE) actor=%s date=%s context=%s chain=%s error=%s",
+                actor_name,
+                ts.date(),
+                stage_or_event,
+                chain,
+                exc,
+            )
+            journal.record_error(
+                ts=ts,
+                actor=actor_name,
+                stage_or_event=stage_or_event,
+                chain=chain,
+                error=exc,
+            )
+            return
+        raise RuntimeError(
+            f"{actor_name} failed on {ts.date()} ({stage_or_event}, chain={chain}): {exc}"
+        ) from exc
+
     def _run_stage(
         self,
         stage: Stage,
@@ -344,8 +380,18 @@ class EventDrivenBacktest:
 
         ## Start walking through ordered actors
         for actor in pipeline.actors:
-            ## Ask the actor to produce events for this stage.
-            produced = actor.on_stage(stage, ctx)
+            try:
+                produced = actor.on_stage(stage, ctx)
+            except Exception as exc:
+                self._handle_actor_error(
+                    exc,
+                    actor=actor,
+                    ts=ctx.today,
+                    stage_or_event=f"stage:{stage.value}",
+                    event_id=None,
+                    journal=journal,
+                )
+                continue
 
             ## If the actor doesn't produce any events for this stage, skip it.
             if produced is None:
@@ -360,6 +406,16 @@ class EventDrivenBacktest:
                 try:
                     event = next(iterator)
                 except StopIteration:
+                    break
+                except Exception as exc:
+                    self._handle_actor_error(
+                        exc,
+                        actor=actor,
+                        ts=ctx.today,
+                        stage_or_event=f"stage:{stage.value}",
+                        event_id=None,
+                        journal=journal,
+                    )
                     break
                 if isinstance(event, StopEvent):
                     stopped = True
@@ -384,10 +440,20 @@ class EventDrivenBacktest:
             if isinstance(event, StopEvent):
                 stopped = True
             for actor in pipeline.listeners.get(type(event), ()):
-                follow = actor.on_event(event, ctx)
-                if follow is None:
+                try:
+                    follow = actor.on_event(event, ctx)
+                    children = list(follow) if follow is not None else []
+                except Exception as exc:
+                    self._handle_actor_error(
+                        exc,
+                        actor=actor,
+                        ts=ctx.today,
+                        stage_or_event=f"event:{type(event).__name__}",
+                        event_id=event.event_id,
+                        journal=journal,
+                    )
                     continue
-                for child in follow:
+                for child in children:
                     if isinstance(child, StopEvent):
                         stopped = True
                     journal.log_event(child)

@@ -9,7 +9,7 @@ Core Classes:
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
@@ -33,12 +33,14 @@ class Journal:
         self.daily = daily
         self.events: List[Event] = []
         self.skipped: List[SkipEvent] = []
+        self.errors: List[Dict[str, Any]] = []
         self._by_id: Dict[int, Event] = {}
 
     def reset(self) -> None:
-        """Clear events, skips, and daily rows."""
+        """Clear events, skips, errors, and daily rows."""
         self.events = []
         self.skipped = []
+        self.errors = []
         self._by_id = {}
         self.daily.reset()
 
@@ -83,6 +85,43 @@ class Journal:
             current = event.parent_event_id
         out.reverse()
         return out
+
+    def format_chain(self, event_id: Optional[int]) -> str:
+        """Format the parent event chain for error messages.
+
+        Args:
+            event_id: Triggering event id, or None for stage-level calls.
+
+        Returns:
+            Human-readable chain such as ``"SignalEvent#1 -> OrderEvent#2"``.
+        """
+        if event_id is None:
+            return "<stage>"
+        events = self.chain(event_id)
+        if not events:
+            return f"<event#{event_id}>"
+        return " -> ".join(f"{type(e).__name__}#{e.event_id}" for e in events)
+
+    def record_error(
+        self,
+        *,
+        ts: pd.Timestamp,
+        actor: str,
+        stage_or_event: str,
+        chain: str,
+        error: Exception,
+    ) -> None:
+        """Record an actor error handled under ``ErrorPolicy.LOG_AND_CONTINUE``."""
+        self.errors.append(
+            {
+                "date": ts,
+                "actor": actor,
+                "context": stage_or_event,
+                "chain": chain,
+                "error_type": type(error).__name__,
+                "message": str(error),
+            }
+        )
 
     def record_day(self, ts: pd.Timestamp, portfolio) -> None:
         """Append today's portfolio snapshot.

@@ -61,3 +61,17 @@ class Stage(str, Enum):
     SIGNALS = "signals"
     SAFETY = "safety"
     END_OF_DAY = "end_of_day"
+
+
+class ErrorPolicy(str, Enum):
+    """How the engine handles an unhandled exception from an actor."""
+
+    STOP = "stop"
+    LOG_AND_CONTINUE = "log_and_continue"
+
+
+class MissingMarkPolicy(str, Enum):
+    """How ``PortfolioManager`` handles a held position with no bar today."""
+
+    CARRY_FORWARD = "carry_forward"
+    RAISE = "raise"
