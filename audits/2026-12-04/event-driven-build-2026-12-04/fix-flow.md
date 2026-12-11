@@ -154,8 +154,8 @@ sequenceDiagram
 
 | Report | Status | Completed |
 |--------|--------|-----------|
-| Step 0 | pending | |
-| Step 1 | pending | |
+| Step 0 | done | 2026-12-06 |
+| Step 1 | done | 2026-12-06 |
 | Step 2 | pending | |
 | Step 3 | pending | |
 | Step 4 | pending | |
@@ -167,3 +167,17 @@ sequenceDiagram
 | Step 10 | pending | |
 
 <!-- Append "### Implementation report — Step N" sections below as steps merge. -->
+
+### Implementation report — Step 0
+
+**What shipped.** Package stub (`__init__.py`, empty `ids.py`) with no enums. Shared `ScriptedStrategy` / `make_dataset` under `trade/tests/event_driven/fixtures.py`. Cases A–G in `cases.py`. `assert_close_results` + `perturb_equity` in `cross_check.py`. Harness tests in `test_harness.py`. `test_simulator.py` now imports the shared fixtures.
+
+**Enums deferred.** `CashReason`, `Direction`, `Stage`, and `CloseReason` wait for Step 1 with the walking skeleton.
+
+**Verification.** `pytest trade/tests/event_driven/test_harness.py -q` → 12 passed. `pytest trade/tests/test_simulator.py -q` → 28 passed. `ruff check` on the touched packages → clean.
+
+### Implementation report — Step 1
+
+**What shipped.** Walking skeleton under `trade/backtester_/event_driven/`: enums, cash, portfolio, events, scheduler, actors, `EventDrivenBacktest`, `EngineConfig`. Case A opens/closes on the event loop and matches Simulator via `assert_close_results`.
+
+**Verification.** `pytest trade/tests/event_driven/ -q` → 14 passed (harness + Step 1). `ruff check` → clean.

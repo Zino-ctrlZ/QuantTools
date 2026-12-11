@@ -26,16 +26,16 @@ It is **not** a replacement for `Simulator`. Simulator is a different day-loop s
 | Topic | Decision |
 |-------|----------|
 | Shared types | Live in this package. Optional later re-export from `EventDriven.types`. |
-| Type checker | Always. Step 0 wires mypy strict. |
+| Type tooling | No mypy. Ruff + runtime validation mixins. |
 | Framing | Event-driven engine, not a Simulator clone. |
 
 ---
 
 ## How to continue
 
-1. Open a **Step 0** pull request only: mypy, types home, scripted harness, fold decisions into `PLAN.md`.
+1. Open a **Step 0** pull request only: types home, scripted harness, fold decisions into `PLAN.md`.
 2. Check off [fix-checklist.md](./fix-checklist.md) Step 0 before Step 1.
-3. After each step: tick the checklist, append an implementation report in [fix-flow.md](./fix-flow.md), keep mypy green.
+3. After each step: tick the checklist, append an implementation report in [fix-flow.md](./fix-flow.md), keep ruff and tests green.
 4. **Foundation gate:** Step 4. Usable long-only event-driven stock path.
 5. Never change live trading behaviour under `EventDriven/` for this build. Types re-export is optional and separate.
 

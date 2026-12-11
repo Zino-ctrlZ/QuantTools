@@ -549,7 +549,7 @@ details.tech summary {
     <ul class="verdict-pills" aria-label="Chosen and rejected approaches">
       <li class="ok">Event-driven engine, not a Simulator replacement</li>
       <li class="ok">Types owned by this package</li>
-      <li class="ok">Always type-check with mypy</li>
+      <li class="ok">No mypy — ruff + runtime mixins</li>
       <li class="ok">Types born when a test needs them</li>
       <li class="no">Design all enums and records first</li>
       <li class="open">Open: accept the eight scope cuts</li>
@@ -757,7 +757,7 @@ details.tech summary {
         <p class="num">07</p>
         <div>
           <h2>Three choices are locked. Scope cuts and option sizers still need a say.</h2>
-          <p>Types home, mypy, and the non-replacement framing are settled. Remaining items stay open until you decide.</p>
+          <p>Types home, no mypy, and the non-replacement framing are settled. Remaining items stay open until you decide.</p>
         </div>
       </header>
       <div class="q-grid" id="open-grid"></div>
@@ -870,7 +870,7 @@ details.tech summary {
       label: "New event_driven",
       sub: "docs only now",
       x: 360, y: 100, w: 220, h: 90,
-      detail: "Event-driven backtester beside the other two. Owns shared types. Requires mypy. Currently PLAN.md and CLASS_DESIGN.md only.",
+      detail: "Event-driven backtester beside the other two. Owns shared types. No mypy — ruff + runtime mixins. Currently PLAN.md and CLASS_DESIGN.md only.",
     },
     {
       id: "sys",
@@ -954,10 +954,10 @@ details.tech summary {
   const STEPS = [
     {
       id: 0,
-      name: "Harness and mypy",
-      gate: "mypy wired; harness green",
-      build: "Install or wire mypy strict. Own types home. Fixtures, seven scripted cases, optional cross-check helper. Record settled decisions in PLAN.",
-      test: "mypy runs on the package surface. Cross-check helper passes when both sides are the same run.",
+      name: "Harness and decisions",
+      gate: "harness green; ruff clean",
+      build: "Own types home. Fixtures, seven scripted cases, optional cross-check helper. Record settled decisions in PLAN.",
+      test: "Ruff clean on the package surface. Cross-check helper passes when both sides are the same run.",
       continue: "Step 1 imports case A and writes its failing acceptance test first.",
     },
     {
@@ -987,7 +987,7 @@ details.tech summary {
     {
       id: 4,
       name: "Hardening gate",
-      gate: "A to G green and mypy clean",
+      gate: "A to G green and ruff clean",
       build: "Error policy, read-only portfolio view, missing-mark policy, two runs in one process, public exports.",
       test: "Invariant loop, view cannot mutate, identical repeated runs, live import smoke still works.",
       continue: "Steps 5 and 7 may proceed in parallel after this gate.",
@@ -1271,8 +1271,8 @@ details.tech summary {
     {
       title: "Which type checker",
       id: "D12",
-      rec: "Settled. Always type-check. Step 0 wires mypy in strict mode.",
-      why: "mypy is not installed yet in the working environment, so Step 0 installs and configures it.",
+      rec: "Settled. No mypy. Use ruff plus runtime validation mixins.",
+      why: "You do not usually run mypy; keep linting and runtime checks instead.",
       status: "settled",
     },
     {

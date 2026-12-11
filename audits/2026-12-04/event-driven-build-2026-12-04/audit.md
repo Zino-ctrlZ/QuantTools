@@ -16,7 +16,7 @@
 
 We need a new **event-driven** backtester beside the live `EventDriven` package. It is a different kind of backtest from `Simulator`: the new engine revolves around events (signals, orders, fills, and later corporate adjustments). `Simulator` does not. The two can share strategies and can be cross-checked on overlapping long-only stock stories, but the new package does **not** replace `Simulator`.
 
-The design is settled enough to build: long-only stocks first on the event loop, then book rules, corporate events, converters, and options via lifted legacy machinery. Types live in the new package from the start. A type checker is required from Step 0.
+The design is settled enough to build: long-only stocks first on the event loop, then book rules, corporate events, converters, and options via lifted legacy machinery. Types live in the new package from the start. Typing uses ruff and runtime validation mixins; no mypy.
 
 The two design docs disagree in a few places. **`CLASS_DESIGN.md` wins** until `PLAN.md` is folded forward, except where stakeholder decisions below override both. The primary risk is building cash, portfolio mutation, and data loading the wrong way early — those three concerns are hard to retrofit.
 
@@ -27,14 +27,14 @@ The two design docs disagree in a few places. **`CLASS_DESIGN.md` wins** until `
 | ID | Decision |
 |----|----------|
 | D1 / G3 | Shared types live in `trade/backtester_/event_driven/`. Do not keep the source of truth in `EventDriven.types`. Optional later: re-export from `EventDriven.types` for old imports. |
-| D12 | Always run a type checker on this package. Step 0 installs and wires **mypy** (strict) if it is missing. Runtime `typeguard` mixins stay as well. |
+| D12 | No mypy. Use **ruff** and runtime `typeguard` mixins. |
 | Framing | `event_driven` is not a Simulator replacement. It is an event-driven backtester. Simulator stays for its own day-loop style. |
 
 ---
 
 ## Primary code defect
 
-Not a defect: **missing package**. The first change is Step 0: install or wire the type checker, record settled decisions, and build a scripted reference harness (including optional Simulator cross-checks). The first engine code is Step 1: a walking skeleton that runs the event loop for one ticker. Types are created in the step that first needs them, and they live in this package.
+Not a defect: **missing package**. The first change is Step 0: record settled decisions and build a scripted reference harness (including optional Simulator cross-checks). The first engine code is Step 1: a walking skeleton that runs the event loop for one ticker. Types are created in the step that first needs them, and they live in this package.
 
 **Location:** `trade/tests/event_driven/` (Step 0), then `trade/backtester_/event_driven/` (Step 1 onward)
 
@@ -46,7 +46,7 @@ Not a defect: **missing package**. The first change is Step 0: install or wire t
 
 | Action | Tier | Location | Notes |
 |--------|------|----------|-------|
-| Step 0 harness, type checker, decisions | `P0-code` | tests + mypy config + `ids`/`enums` home | Types owned here; mypy required |
+| Step 0 harness and decisions | `P0-code` | tests + `ids`/`enums` home | Types owned here; ruff + runtime mixins |
 | Step 1 walking skeleton | `P0-code` | portfolio, cash, scheduler, three events, five actors, engine | Case A event-loop path |
 | Step 2 real stock semantics | `P0-code` | same classes | Delays, re-check, two passes, sizing, costs (E1–E5) |
 | Step 3 book routing and wipeout | `P0-code` | routing, guard | Cases F–G |
@@ -121,7 +121,7 @@ These facts were read from the code, not the design docs. Several of them change
 
 | # | Fact | Build implication |
 |---|------|-------------------|
-| T1 | Installed in `openbb_new_use`: `pytest`, `ruff`, `typeguard`. **Not installed yet:** `mypy`, `pyright`, `hypothesis`. | D12 settled: Step 0 installs and configures mypy strict for this package. Property tests use a seeded stdlib `random` loop unless `hypothesis` is approved later. |
+| T1 | Installed in `openbb_new_use`: `pytest`, `ruff`, `typeguard`. **Not installed:** `mypy`, `pyright`, `hypothesis`. | D12 settled: no mypy; ruff + runtime mixins. Property tests use a seeded stdlib `random` loop unless `hypothesis` is approved later. |
 | T2 | `TypeValidatedMixin.__post_init__` always runs `_validate_all_fields`; the mixin has no on/off switch. | D19 answer: events skip the automatic check and the scheduler calls `_validate_all_fields()` on push when `validate_events=True`. Records and config keep the automatic check. |
 | T3 | Existing tests live in `trade/tests/`; `test_simulator.py` already has `_make_dataset` and `_ScriptedStrategy`. | Test root `trade/tests/event_driven/`; promote those two helpers into a shared fixtures module there. |
 | T4 | `EventDriven.types` is imported by the simulator (`core.py`, `engine.py`, `fill_router.py`) and `_strategy.py`. | Moving shared types into the new package (CLASS_DESIGN) and re-exporting from `EventDriven.types` creates an import cycle risk, because the new package imports the simulator. See D1 conflict below. |
@@ -183,7 +183,7 @@ flowchart TD
 3. D17 — Confirm review-exit timing vs old option engine in Step 8.
 4. ~~G2~~ — **Settled 2026-12-06:** legacy sizers later. First options build does not bring `DefaultSizer` / `ZscoreRVolSizer` along.
 5. ~~G3 / D1~~ — **Settled 2026-12-06:** types live in the new package; optional EventDriven re-export later.
-6. ~~D12~~ — **Settled 2026-12-06:** always type-check; Step 0 wires mypy strict.
+6. ~~D12~~ — **Settled 2026-12-06 (revised):** no mypy; ruff + runtime mixins.
 7. Pay-date dividend receivables? → **EPIC** (ex-date credit default).
 
 ---

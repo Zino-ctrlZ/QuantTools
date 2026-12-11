@@ -1,11 +1,11 @@
 # `event_driven` — Redesign Plan
 
 > **Living document.** Update the progress tracker (§1.11), the decision list (§1.12) and the changelog (Part 2, §M) in the same change as the code they describe.
-> Last updated: 2026-12-06 (revision 5) · Status: **planning only, no code written yet**.
+> Last updated: 2026-12-11 (revision 9) · Status: stock foundation in progress. Steps 7–9 specify the planned options build.
 >
-> Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md) (includes later settled choices not yet folded back into this file, including in-backtester data loading with a registerable custom `DataLoader`).
+> Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md). Step-by-step build checklist: [`audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md`](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md).
 >
-> **Stakeholder notes (2026-12-06):** shared types live in this package (optional EventDriven re-export later); mypy is required; this package is an event-driven backtester and is **not** a replacement for `Simulator`.
+> The [Steps 7–9 implementation contract](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md#steps-79--implementation-contract-for-the-legacy-options-path) is the reference for option behavior and acceptance. Types live here; legacy sizers are deferred; `Simulator` remains a separate engine.
 
 **How this document is organised.**
 **Part 1** explains the plan in plain English. Anyone who works with the strategies and results should be able to read it without knowing how the code is written.
@@ -17,16 +17,16 @@
 
 ## 1.1 What we are building
 
-The old `EventDriven` backtester only trades options, and one very large class (`OptionSignalPortfolio`) does most of the work. The simulator is cleaner but only trades stocks and has no realistic fills.
+We are building a new package, `trade/backtester_/event_driven/`: an **event-driven** backtester. A trading day is stages and events (signals, orders, fills, and later corporate adjustments). That is a different style from `Simulator`, which uses a day loop without that event machinery. **This package does not replace `Simulator`.** Both keep their place. Overlapping long-only stock stories may be cross-checked against `Simulator` for confidence; that is a reference check, not the product definition.
 
-We are building a new package, `trade/backtester_/event_driven/`, that keeps what is good about both:
+Today we also have the live `EventDriven` package: options-focused, depended on by live trading. We leave its runtime behaviour alone. The new package sits beside it and, later, can optionally re-export shared types from `EventDriven.types` so old imports keep working.
 
-- From **EventDriven** it keeps the event-first idea (a signal becomes an order, an order becomes a fill), its vocabulary, and its option machinery (`RiskManager`, `OrderPicker`, `PositionAnalyzer`, the cogs and the sizers).
-- From **simulator** it keeps the ideas of a `Broker`, an `Account`, a router that decides which signals go through, the daily results objects, and a clear order of events within each day.
+What we reuse as ideas or code:
 
-It adds three things neither has: a choice between stocks and options (with room for more products), a proper process for corporate events such as splits and dividends, and a clean separation between the portfolio (the information) and the portfolio manager (the one who records changes).
+- From **EventDriven**: event terminology, `OrderPicker` for contract selection, existing market-data providers, and `PositionAnalyzer` behind a review adapter. `OptionProduct` owns sizing under D18.
+- From **simulator**: ideas of a `Broker`, an `Account`, a router for signals, daily result objects, and a clear order of work within each day — adapted into actors and events, not copied as a clone of `Simulator`.
 
-The old `EventDriven` package is **not touched**, because the live trading code depends on it. The new package sits beside it.
+What neither has today that we add: stocks and options in one event-driven engine (with room for more products), a proper corporate-event process, and a clean split between `Portfolio` (information) and `PortfolioManager` (the only writer).
 
 ## 1.2 Decisions made so far
 
@@ -37,10 +37,13 @@ The old `EventDriven` package is **not touched**, because the live trading code 
 | A **corporate event process** is part of the design. | Confirmed |
 | Code is **heavily typed and uses dataclasses**; ambiguous untyped classes are being phased out. | Confirmed |
 | `Portfolio` (information) and `PortfolioManager` (the manager) are **two distinct classes**. | Confirmed |
-| **Keep** `RiskManager`, `OrderPicker` and `PositionAnalyzer` (and, by extension, the cogs and legacy sizers). | Confirmed for the first three; the rest assumed (D18) |
-| Shared classes use **base classes** (not Protocols), as EventDriven does. | Changed in this revision |
-| **Keep EventDriven's language** wherever it fits (names of events, actions, ledger and so on). | Applied in this revision |
+| `OrderPicker` selects contracts. `OptionProduct` sizes them. `PositionReviewer` uses `PositionAnalyzer` with one review-only cog. | Settled for Step 8 (G2/D18) |
+| Shared classes use **base classes** (not Protocols), as EventDriven does. | Confirmed |
+| **Keep EventDriven's language** wherever it fits (names of events, actions, ledger and so on). | Confirmed |
 | `SystematicMultiAsset` is the **only source of signals**. Other strategy types are converted into one. | Confirmed |
+| Shared types live in **this package**; optional later re-export from `EventDriven.types`. | Settled 2026-12-06 (D1) |
+| Typing is enforced with **ruff** and runtime validation mixins; no mypy. | Settled 2026-12-06 (D12) |
+| This is **not** a `Simulator` replacement. | Settled 2026-12-06 |
 
 ## 1.3 A day in the backtest
 
@@ -48,18 +51,18 @@ For every trading day the engine walks through the same steps in the same order.
 
 | # | Stage | What happens |
 |---|---|---|
-| 1 | Day opens | The engine announces a `MarketEvent` so products can load the day's data. |
-| 2 | Corporate events due | Splits, dividends, mergers and similar events whose ex-date is today are applied. |
+| 1 | Data and calendar | Initialize run data views and load option snapshots on demand. A `MarketEvent` is optional when a consumer needs it. |
+| 2 | Corporate events and option lifecycle | Apply due corporate actions. Step 9 handles unsupported option events and expiry before competing work for the same lot. |
 | 3 | Revalue positions | Every open position is revalued at **today's closing price**. |
 | 4 | Safety check | `WipeoutGuard` checks whether the account has been wiped out. |
-| 5 | Signals | Delayed signals that are due today are released, and strategies decide today's new signals. |
-| 6 | Orders | Signals are approved and turned into orders. Closes are handled before opens. Each order is carried through completely before the next one is considered. |
-| 7 | Position review | `PositionReviewer` looks at every open position (stops, rolls, last-day close). |
+| 5 | Due work and signals | Complete due option review sells before the strategy passes. Release delayed intents first, then today's new decisions. |
+| 6 | Orders and fills | Route, select, size, fill and settle each order before the next admission. Within each pass, closes complete before opens. |
+| 7 | Position review and finalization | Review held options after regular trades and fresh marks. Schedule risk exits for the next valid session. Engine finalization, when enabled, closes held options on the final session and suppresses new option opens. |
 | 8 | End of day | The books are checked for consistency and the day's snapshot is saved. |
 
 **Why "one at a time" matters.** The book rules (for example a cap on open trades) and the cash check must see the result of the previous order. If three opens arrived at once and were all checked against the same starting cash, the third could overspend. So the order planner hands over one order, the engine carries it through the broker and into the portfolio, and only then does the planner look at the next signal.
 
-**When are positions revalued? (your question 7).** Not in the morning of the next day. The backtest uses one price per day, the close. On day *t* the engine revalues the positions held from day *t−1* using day *t*'s close, and that is simply the first piece of work for day *t*. The signals for day *t* use day *t*'s data too, and with no delay (`tplusn` of 0) the resulting orders fill at day *t*'s close. This is exactly how `Simulator` works today (`mark_to_market(ts)` is the first call inside each day, then the wipeout check, then pending orders, then new decisions). A `tplusn` greater than 0 delays the fill to a later day's close.
+**When are positions revalued?** The engine marks held positions at today's close. A T+0 option order uses that session's close; positive option delays count forward on the engine calendar. Review uses fresh close snapshots after the regular order passes.
 
 ## 1.4 The cast: who does what
 
@@ -67,15 +70,15 @@ An **Actor** is one worker with one job. Every Actor is a class that inherits fr
 
 | Actor | Plain-English job | EventDriven equivalent |
 |---|---|---|
-| `BookSignalSource` | Asks the strategies (inside `SystematicMultiAsset`) what they want to do today and announces each decision as a `SignalEvent`. Holds delayed signals until they are due. | The strategy object |
-| `OrderPlanner` | Takes each signal, decides whether to act on it (using the portfolio-wide book rules), then works out the actual order: which share or option contract, how many, and whether the cash is available. Replaces what I earlier called "Sizer". | `Portfolio.analyze_signal` |
-| `Broker` | Receives each `OrderEvent`, works out the fill price including slippage and commission, applies liquidity limits, and reports a `FillEvent`. | `SimulatedExecutionHandler` |
+| `BookSignalSource` | Releases due intents through the engine delay mechanism, asks `SystematicMultiAsset` for new decisions, and emits `SignalEvent`s. | The strategy object |
+| `OrderPlanner` | Routes and admits work, gets the approved cash budget, and emits a sized `OrderEvent`. `OptionProduct` handles selection and sizing. | `OptionSignalPortfolio.analyze_signal()` and `create_order()` |
+| `Broker` | Validates a sized option order, executes at the close with explicit commission, and emits `FillEvent` or journals a skip. | `SimulatedExecutionHandler.execute_order()` |
 | `PortfolioManager` | The only worker allowed to change the `Portfolio`. Records fills and corporate adjustments, revalues positions, checks the books at day end. | The state-changing half of `OptionSignalPortfolio` |
-| `PositionReviewer` | After trading, looks at each open position and decides whether to hold, close, roll or adjust it. For options it asks the existing `PositionAnalyzer`. | `PositionAnalyzer.analyze_position` |
+| `PositionReviewer` | Applies the lot's stored limits after trading and schedules risk actions. `PositionAnalyzerRule` invokes the reused analyzer with one review-only cog. | `RiskManager.analyze_position()` → `PositionAnalyzer.analyze()` |
 | `RollCoordinator` | Carries out a roll: close the old position, then open the new one, as one connected action. | `execute_roll` and the "walk up the parent events" check |
 | `CorporateEventActor` | Reads the list of corporate events for the run and applies each one on its ex-date. | Nothing (new) |
 | `WipeoutGuard` | A circuit breaker. If the account equity falls to the floor or below (default zero, as in the simulator), it closes every position and ends the backtest. | Simulator wipeout check |
-| `ContractLifecycleActor` | Handles option expiry and exercise (later phase). | `ExerciseEvent` path (broken today) |
+| `ContractLifecycleActor` | Exits held options at expiry in Step 9. Exercise and assignment are Step 11. | Legacy `EXERCISE` branch |
 
 Two more pieces are not Actors:
 
@@ -86,26 +89,26 @@ Two more pieces are not Actors:
 
 **What are `StopEvent` and `WipeoutGuard`? (your question 11).** `WipeoutGuard` is the circuit breaker described above. The simulator already has this rule: if equity falls to the floor, close everything and stop, because after that the numbers stop meaning anything. `StopEvent` is the message the guard sends to say "end the backtest after today". It is rarely sent.
 
-**What is `PositionReviewer`? (your question 13).** It is the worker that, once trading is finished for the day, asks "should we still hold each position?" It runs a list of **review rules**: the finalize rule (close everything on the last day), a stop rule, and a rule that wraps the existing `PositionAnalyzer` for options. Every rule answers with the existing EventDriven actions (`HOLD`, `CLOSE`, `ROLL`, `ADJUST`, `EXERCISE`). Exits decided here do not go through the book's approval, because a stop must not be vetoable. By default they execute on the next trading day.
+**Option review.** The reviewer runs after regular trading and fresh option marks. It uses persisted entry limits and schedules next-session risk exits that bypass book approval. Finalization is an engine rule and expiry is a lifecycle rule.
 
-**Where trade size is decided (your question 12).** "How big should this trade be" is decided by the product. For stocks that is the simulator's rule (a fixed size or a percentage of capital, times the signal's leverage multiplier). For options it is the existing `RiskManager.get_order`, which already works with the `OrderPicker` and the legacy sizers (`DefaultSizer`, `ZscoreRVolSizer`). "Can we afford it" is decided by the cash allocator (§1.7). The `OrderPlanner` only joins these steps together, which is why it has a different name from the legacy `Sizer`.
+**Trade size.** `CashAllocator` approves the available budget and `OptionProduct` chooses a whole package quantity using the execution-session premium, per-leg fees, and any delta cap. The picker chooses legs. The planner turns the product result into an order. The full technical flow is in [Product details](#i-product-details).
 
 ## 1.5 Events: the complete list (your question 4)
 
 **Not everything is an event.** A thing is an event only when it is something that happens in trading and either more than one part of the system cares or we want a permanent record of it. Day stages, "go ahead with the next signal", and status checks are not events. I removed the phase markers, the "admit next" event, the "retry signal" event, and the four separate position events from my earlier draft.
 
-The original EventDriven events are all kept, with the same names and the same meaning.
+The original event names are reused as the steps introduce their consumers.
 
 | Event | Status | Created by | Handled by | Plain meaning |
 |---|---|---|---|---|
-| `MarketEvent` | Kept | The engine | Products, `Journal` | A new trading day's data is available. |
-| `SignalEvent` | Kept | `BookSignalSource` | `OrderPlanner` | A strategy wants to open or close something. Carries `symbol`, `datetime`, `signal_type` (LONG or SHORT), `signal_id`, and for options `max_contract_price` and `order_settings`. |
-| `OrderEvent` | Kept | `OrderPlanner`, `PositionReviewer`, `RollCoordinator` | `Broker` | An order for a specific instrument, quantity and `direction` (BUY or SELL). |
-| `FillEvent` | Kept | `Broker` | `PortfolioManager` | The broker's report: quantity, fill cost, commission, slippage. Commission is always supplied, which fixes the missing-method problem in the old class. |
-| `RollEvent` | Kept | `PositionReviewer` | `RollCoordinator` | Close the current position and open a new one. |
-| `ExerciseEvent` | Kept (built in a later phase) | `ContractLifecycleActor` | `PortfolioManager` | An option was exercised. |
-| `OrderRejectedEvent` | **New** | `Broker` | `OrderPlanner` | The broker gave up on an order (for example it stayed illiquid past the retry limit). |
-| `PositionChangedEvent` | **New** | `PortfolioManager` | `BookSignalSource`, `RollCoordinator`, `Journal` | A position was opened, reduced, closed or adjusted. One event with the detail inside, so strategies stay in step with reality. |
+| `MarketEvent` | Optional | Engine | Interested consumers | A session announcement when needed. Step 7 loads option snapshots on demand. |
+| `SignalEvent` | Kept | `BookSignalSource` | `OrderPlanner` | A due entry or exit intent with strategy key, option thesis, signal ID and timing. |
+| `OrderEvent` | Kept | `OrderPlanner` | `Broker` | Fully sized option order with instrument, BUY/SELL, effect, due session and parent. Open orders carry approved budget and limits. |
+| `FillEvent` | Kept | `Broker` | `PortfolioManager` | Executed instrument and quantity, price, explicit commission, slippage and parent. Option opens carry the resolved limits. |
+| `RollEvent` | Step 9 | `PositionReviewer` | `RollCoordinator` | A next-session close and conditional replacement under a common roll ID. |
+| `ExerciseEvent` | Deferred to Step 11 | Contract lifecycle | Deferred | Exercise/assignment is separate from the Step 9 expiry close. |
+| `OrderRejectedEvent` | Deferred to Step 11 | `Broker` | Later retry workflow | Terminal rejection after retries. The initial option path journals skips. |
+| `PositionChangedEvent` | Step 9 | `PortfolioManager` | `RollCoordinator`, `Journal` | Applied change with lot, before/after quantity, parent and roll ID. Published after synchronous strategy state updates. |
 | `CorporateEvent` family: `SplitEvent`, `DividendEvent`, `StockDividendEvent`, `MergerEvent`, `SymbolChangeEvent`, `DelistingEvent`, `SpinOffEvent` | **New** | `CorporateEventActor` (from the data source) | `CorporateEventActor` | Something happened to the company that changes what holders own. |
 | `CorporateAdjustmentEvent` | **New** | `CorporateEventActor` | `PortfolioManager` | The result of a corporate event for one position: change quantity, add cash, swap instrument or force a close. |
 | `StopEvent` | **New** | `WipeoutGuard` | The engine | End the backtest after today. |
@@ -114,20 +117,19 @@ Two names were changed to avoid confusion with EventDriven. The corporate "adjus
 
 ```mermaid
 flowchart LR
-    E[Engine] -- MarketEvent --> P[Products]
-    S[BookSignalSource] -- SignalEvent --> O[OrderPlanner]
+    S[BookSignalSource] -- Due SignalEvent --> O[OrderPlanner]
+    O -- Approved dollar budget --> P[OptionProduct]
+    P -- Select package --> K[Picker adapter]
+    P -- Sized package and limits --> O
     O -- OrderEvent --> B[Broker]
-    R[PositionReviewer] -- OrderEvent or RollEvent --> B
-    R -- RollEvent --> RC[RollCoordinator]
-    RC -- OrderEvent --> B
     B -- FillEvent --> PM[PortfolioManager]
-    B -- OrderRejectedEvent --> O
-    PM -- PositionChangedEvent --> S
-    PM -- PositionChangedEvent --> RC
-    CS[CorporateEventActor] -- CorporateAdjustmentEvent --> PM
-    CS -. CorporateEvent on ex-date .-> CS
-    G[WipeoutGuard] -- StopEvent --> E
-    J[(Journal)] -. sees every event .- E
+    PM -- Synchronous StrategySync --> S
+    PM -- Held lots and stored limits --> R[PositionReviewer]
+    R -- Due close or reduction --> O
+    R -- Due RollEvent in Step 9 --> RC[RollCoordinator]
+    PM -- Settled full-close outcome --> RC
+    RC -- Close then conditional open --> O
+    C[Corporate or lifecycle forced exit] --> O
 ```
 
 ## 1.6 Portfolio and PortfolioManager
@@ -168,8 +170,8 @@ We will make this a **plug-in family** called `CashAllocator`, with the choice m
 - **Where the work is:** the portfolio must never touch cash directly; every cash movement is tagged with its pool; the end-of-day check is done per pool; each position remembers which pool funded it; corporate cash goes back to that pool; and "equity of a pool" means pool cash plus the value of the positions it funded.
 - **Why now rather than later:** if cash is touched in every fill path before the allocator exists, retrofitting it means changing all of those paths.
 - **Things to watch:** cash stranded in an idle pool cannot fund another ticker (same as the old code); a ticker with no weight needs a clear rule (skip with a reason); new tickers mid-run need a policy; moving cash between pools is out of scope.
-- **Legacy compatibility:** the old sizers read `allocated_cash_map` from their portfolio object. `CashPerAsset` can supply that exactly. `SharedCash` supplies the same shared figure for every ticker, which is what makes the old sizers usable under either setting.
-- **Schedule:** the foundation uses `SharedCash` only, but through the allocator interface. `CashPerAsset` arrives with options (Phase 7), because the old option code expects it and the comparison with old results (Phase 8) needs it.
+- **Option orders:** either allocator supplies the planner with its approved open budget in account dollars. Selection receives an explicit premium ceiling and the product retains the approved budget for quantity. The first options slice needs no legacy portfolio shim.
+- **Schedule:** the foundation uses `SharedCash`. `CashPerAsset` arrives with option orders in Step 8.
 
 ## 1.8 Products: stocks, options and more
 
@@ -178,15 +180,15 @@ A **product** knows everything specific to one kind of instrument: how to pick t
 | | `StockProduct` | `OptionProduct` |
 |---|---|---|
 | Signal handling | `LONG` signal buys the stock. A `SHORT` signal is skipped (long-only). | `LONG` buys a call. `SHORT` buys a put. Both are long positions. |
-| Choosing the instrument | The ticker. | The existing `RiskManager.get_order`, which uses `OrderPicker`. |
-| Trade size | Simulator rule (fixed size or percent of capital, times leverage multiplier). | Existing `RiskManager` with its legacy sizers. |
-| Prices | The strategy's own price data (close). | The existing option data (`BacktestTimeseries`). |
+| Choosing the instrument | The ticker. | `OptionProduct` calls the adapter around `OrderPicker`; exits use the held contract. |
+| Trade size | Simulator-style rule (fixed size or percent of capital, times leverage multiplier). | `OptionProduct` sizes against approved dollars, execution premium, per-leg fees and any configured delta cap. |
+| Prices | The strategy's own price data (close). | One run-owned `MarketData` snapshot for the exact option package/session. |
 | Units per contract | 1 | 100 (applied once, in the cash calculation) |
-| Reviewing positions | Finalize and stop rules. | The existing `PositionAnalyzer` and cogs. |
+| Reviewing positions | Finalize and stop rules. | `PositionReviewer` applies the lot's persisted limits through `PositionAnalyzerRule`. |
 
 **Choosing the product.** One setting picks the product for the whole run, or a per-ticker or per-sleeve mapping lets stocks and options coexist. **Adding a product** (futures, say) means writing one new product class and registering it. No worker or event changes.
 
-**Keeping the legacy option code.** `RiskManager`, `OrderPicker`, `PositionAnalyzer`, the cogs and the sizers stay as they are. They are wrapped inside `OptionProduct`, `PositionAnalyzerRule` and a small compatibility layer (§2.L) that gives the old sizers the two things they ask of their portfolio object (`allocated_cash_map` and `get_underlier_data`). Everything the old code expects stays inside that wrapper.
+**Option integration.** Step 8 uses separate picker, market data and review adapters. The legacy aggregate `RiskManager.get_order()` and `LimitsAndSizingCog` are bypassed. [`Product details`](#i-product-details) specifies order generation, cash, quantity and review.
 
 ## 1.9 Corporate events
 
@@ -201,7 +203,7 @@ Rules worth knowing:
 
 - **Who is entitled.** Events are applied at the start of the ex-date, before any trading that day. A buyer on the ex-date gets nothing; a seller on the ex-date is still paid.
 - **No double counting.** If the price data is already adjusted for splits or dividends, applying the event again would count it twice. Each product declares its **price basis** (raw, split-adjusted, or total-return adjusted) and handlers record "not applied, prices already adjusted" instead of changing anything.
-- **Options.** A cash dividend on the underlying needs no action for an option holder. Anything else (a split, a merger) follows an **unsupported-event policy**, which by default closes the option at the last known price and records why. Proper option contract adjustment is a later phase.
+- **Options.** A normal underlying dividend affects models and makes no option cash movement. Splits, special dividends requiring adjustment, and other unsupported events force a close using the most recent valid mark at or before the event. Record its date and the reason. Step 11 defers contract adjustment.
 - **Closed positions and strategies.** A forced close tells the strategy that the position is gone, and cancels any roll in progress.
 - **Dividend timing.** By default cash is credited on the ex-date (smooth equity). Crediting on the pay date is more realistic but needs a receivable line; it is a later option.
 
@@ -220,54 +222,51 @@ The converter stops with a clear error if the strategy already holds an open pos
 
 ## 1.11 Build order and progress
 
-Each phase must pass its tests before the next one starts. The **foundation** is a stock-only, long-only **event-driven** engine. It is not a Simulator replacement; overlapping long-only stories may be cross-checked against Simulator for confidence.
+The [audit checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md) owns the build order, acceptance cases and progress log. Step 4 gates the stock foundation. The options build uses the same step numbers in all three documents.
 
-| Phase | Name | What it delivers | How we know it is done |
-|---|---|---|---|
-| **0** | Foundations | Names, base classes, event types, validation, empty scheduler, configuration | Imports work; the type checker passes; shape tests pass |
-| **1** | Scheduler and day loop | `EventScheduler`, the eight stages, the calendar | Order is repeatable; weekends and holidays are skipped; parent events can be traced |
-| **2** | Stocks end to end | `BookSignalSource`, direct routing, `OrderPlanner`, `Broker` with close fills, `Portfolio`, `PortfolioManager`, `SharedCash`, `StockProduct`, finalize rule, `Journal` | **Same trades and daily equity as `Simulator`** on two long-only test cases; short signals are skipped with a reason; selling something not held stops the run |
-| **3** | Book rules and safety | Book routing, `WipeoutGuard`, `StopEvent` | Same results as `Simulator` with a `PortfolioBook` and a cap on open trades |
-| **4** | Realistic execution | Quote fills, slippage, commission, liquidity limits, retries, `OrderRejectedEvent`, delayed fills (`tplusn`) | Same seed gives same result; retry limit works; costs match the cash change |
-| **5** | Corporate events for stocks | The corporate package, `CorporateEventActor`, all stock handlers, price-basis handling | Hand-built cases give exact quantity, cost basis and cash; entitlement on the ex-date is right; no double counting; Phase 2 still matches the simulator when there are no events |
-| **6** | Converters and data source | Conversion of `MultiAssetStrategy` and `StrategyBase`; `DataManagerCorporateEvents` | Converted run equals a hand-built run; real ticker with a known split and dividend produces correct events |
-| **7** | Options | `OptionProduct` on the legacy code, compatibility layer, `CashPerAsset`, `PositionAnalyzerRule`, `RollCoordinator`, option corporate policy | A long call and a long put run end to end; cash for a given order matches the legacy engine; a roll swaps positions under one `signal_id`; a split closes the option with a recorded reason |
-| **8** | Reporting parity | Trade list with dividend income, attribution, comparison with old results | A written list of expected and unexpected differences |
-| **9** | Extras | Expiry and exercise, option contract adjustment for splits, spin-offs, next-open fills, a third product | Written when each item is scheduled |
+| Step | Delivers | Gate |
+|---|---|---|
+| 0 | Harness and decisions | Scripted cases A–G; ruff clean |
+| 1 | Stock walking skeleton | Case A end to end |
+| 2 | Stock delays, sizing, and costs | Remaining direct-routing stock cases |
+| 3 | Book routing and wipeout | Cases F–G |
+| 4 | Foundation hardening | Error policy, read-only view, determinism and invariants |
+| 5 | Stock corporate events | Exact scripted quantity, basis and cash |
+| 6 | Strategy conversion and corporate data | Converted book and known split/dividend |
+| 7 | Data registry and run-owned option snapshots | 7A–7C: loader substitution, exact snapshots, cache isolation |
+| 8 | Option selection, sizing, fills and review | 8A–8E: end-to-end cash, quantity, timing and review |
+| 9 | Option rolls, corporate policy and expiry | 9A–9D: linked outcomes, failure paths and forced-exit precedence |
+| 10 | Reporting and comparison | Document expected differences from legacy backtests |
+| 11 | Optional extras | Separate acceptance case per capability |
 
-Progress:
+## 1.12 Decisions
 
-- [ ] Phase 0 — foundations
-- [ ] Phase 1 — scheduler and day loop
-- [ ] Phase 2 — stocks end to end (**foundation complete**)
-- [ ] Phase 3 — book rules and safety
-- [ ] Phase 4 — realistic execution
-- [ ] Phase 5 — corporate events for stocks
-- [ ] Phase 6 — converters and data source
-- [ ] Phase 7 — options
-- [ ] Phase 8 — reporting parity
-- [ ] Phase 9 — extras
+### Settled
 
-## 1.12 Decisions still open
+| ID | Decision |
+|---|---|
+| D1 | Shared types live in this package. Optional later: `EventDriven.types` re-exports them for old imports. |
+| D12 | No mypy. Use **ruff** plus runtime validation mixins (`typeguard`). |
+| D11 | Step 9 closes options on unsupported contract events at the last valid dated mark. |
+| D17 | Review CLOSE, ADJUST and actionable rolls are due at the next valid engine session's close. The engine owns finalization separately. |
+| D18 / G2 | `OptionProduct` owns sizing; `PositionReviewer` uses a review-only cog and persisted entry limits. Defer the legacy sizers to Step 11. |
+| Framing | Event-driven backtester; not a `Simulator` replacement. |
+
+### Still open
 
 | ID | Question | Recommendation |
 |---|---|---|
-| D1 | Where do the shared types (`SignalID`, `TradeID`, `PositionEffect`, `SignalTypes`) live? | **Settled 2026-12-06:** live in `trade/backtester_/event_driven/`. Optional later: `EventDriven.types` re-exports them for old imports. |
-| D2 | The folder is `event_driven` next to `EventDriven`. Keep? | Yes, and add both to the README table. |
-| D4 | Default fill timing for stocks. | Close (matches the simulator). Next-open arrives in Phase 9. |
-| D5 | Where do corporate action records and dividend income appear in the result? | Reuse `SimulationResult` and add one optional, typed `extras` field. |
+| D2 | The folder is `event_driven` next to `EventDriven`. Keep? | Yes, and add a README table for EventDriven, event_driven, and Simulator. |
+| D4 | Default fill timing for stocks. | Close. Next-open is deferred to Step 11. |
+| D5 | Where do corporate action records and dividend income appear in the result? | Subclass `SimulationResult` (`EventDrivenResult`) with typed extras. |
 | D7 | What happens when a worker fails? | Stop the run. The old default was to log and carry on, which hid wrong numbers. |
 | D9 | What happens to a `SHORT` signal on a stock? | Skip it with a logged reason, so existing strategies keep running. |
-| D10 | Default price basis for stock data. | No default: the caller must declare it, so it can never be guessed wrong. |
-| D11 | Option behaviour on an unsupported corporate event. | Close at the last price and record why. |
-| D12 | Which type checker enforces the typing rules. | **Settled 2026-12-06:** always type-check. Use **mypy** in strict mode for this package (wire in Step 0 if missing). Runtime validation mixins stay as well. |
-| D13 | Corporate event data: are the dividend dates ex-dates or pay dates? | Read the data layer and confirm before building `DataManagerCorporateEvents`. |
+| D10 | Default price basis for stock data. | No default: the caller must declare it. |
+| D13 | Corporate event data: are the dividend dates ex-dates or pay dates? | Confirm before building `DataManagerCorporateEvents` (evidence leans ex-date). |
 | D14 | Dividend cash timing. | Ex-date by default. |
-| D15 | How much of "managing" belongs to `PortfolioManager`? | Stewardship only: record outcomes and keep the books straight. Routing, planning, review and rolls stay with their own workers. The alternative is one larger manager that owns those decisions. |
-| D16 | One portfolio per run or several? | One now; `PortfolioId` is already in the model so adding more later is a small change. |
-| D17 | When do review exits (stops, rolls) execute? | On the next trading day's close, except the last-day finalize rule, which closes at once. Confirm against the old behaviour in Phase 7. |
-| D18 | Are the legacy sizers (`BaseSizer`, `DefaultSizer`, `ZscoreRVolSizer`) kept? | **Settled 2026-12-06:** later. First options build does not wrap them; revisit after the options path runs. |
-| D19 | Should the validation mixin check every event, or only configuration and records? | Measure the cost in Phase 0, then decide. Until then: validate configuration and rare records, make validation switchable for events. |
+| D15 | How much of "managing" belongs to `PortfolioManager`? | Stewardship only: record outcomes and keep the books straight. |
+| D16 | One portfolio per run or several? | One now; `PortfolioId` is already in the model. |
+| D19 | Validate every event, or only configuration and records? | Measure cost early; keep event validation switchable. |
 
 ---
 
@@ -283,13 +282,13 @@ Progress:
 
 | Base class | Subclasses (first release in bold) | What the base provides |
 |---|---|---|
-| `Event` | **`MarketEvent`, `SignalEvent`, `OrderEvent`, `FillEvent`, `RollEvent`**, `ExerciseEvent`, **`OrderRejectedEvent`, `PositionChangedEvent`, `CorporateAdjustmentEvent`, `StopEvent`**, `CorporateEvent` family | `event_id`, `parent_event_id`, `datetime`, priority class constant, validation |
+| `Event` | `SignalEvent`, `OrderEvent`, `FillEvent`; `PositionChangedEvent` and `RollEvent` in Step 9; corporate events as needed; `ExerciseEvent` and `OrderRejectedEvent` deferred | `event_id`, `parent_event_id`, `datetime`, priority class constant, validation |
 | `Actor` | **`BookSignalSource`, `OrderPlanner`, `Broker`, `PortfolioManager`, `PositionReviewer`, `WipeoutGuard`, `CorporateEventActor`, `RollCoordinator`**, `ContractLifecycleActor` | `name`, `listens_to`, `start`, `on_stage`, `on_event`, `reset`, module logger, error context |
 | `Product` | **`StockProduct`**, `OptionProduct` | Shared checks, price-basis declaration, default "no contract events" |
 | `CashAllocator` | **`SharedCash`**, `CashPerAsset` | Pool bookkeeping interface, cash ledger tagging |
 | `SignalRouting` | **`DirectRouting`**, `BookRouting` | Closes-before-opens ordering, skip logging |
 | `FillModel` | **`CloseFill`**, `QuoteFill` | Cost application, seeded random generator |
-| `ReviewRule` | **`FinalizeRule`**, `StopRule`, `PositionAnalyzerRule` | Common result type (`RMAction`) |
+| `ReviewRule` | `PositionAnalyzerRule` for options in Step 8; later stock stop rules | Projects stored limits and market state into a review decision. Finalization is engine-owned. |
 | `CorporateEventHandler` | Stock handlers, option handlers | Registry registration, policy lookup |
 | `CorporateEventSource` | **`NoCorporateEvents`**, `StaticCorporateEvents`, `DataManagerCorporateEvents` | Date-window filtering |
 | `PortfolioView` | (one class) | A read-only wrapper around a `Portfolio`; enforced at runtime, not only by the type checker |
@@ -334,7 +333,7 @@ Three practical points from reading the mixin:
 2. **Custom checks must call the parent first.** A record with its own rule (for example a lot's quantity must be positive) defines `__post_init__`, calls `super().__post_init__()` to run the type check, and then checks its own rule.
 3. **Cost is unmeasured.** `check_type` runs once per field per object, which is cheap for configuration and rare records but may add up for hundreds of thousands of events. Phase 0 includes a small benchmark and a switch so event validation can be turned off for large runs and kept on in tests (decision D19).
 
-**Enforcement.** The type checker runs on the package (D12). A Phase 0 test confirms every record inherits the validation mixin and is frozen, every category is a `StrEnum`, and every `Event` subclass declares its priority.
+**Enforcement.** No mypy (D12). A Phase 0 test confirms every record inherits the validation mixin and is frozen, every category is a `StrEnum`, and every `Event` subclass declares its priority. Ruff lints the package.
 
 ## C. Names: EventDriven and the new package
 
@@ -346,13 +345,13 @@ Three practical points from reading the mixin:
 | Strategy direction | `signal_type` (LONG, SHORT) | Same | Earlier drafts said "view side" |
 | Order direction | `direction` (BUY, SELL) | Same | Earlier drafts said "order side" |
 | Position review result | `RMAction`, `HOLD`, `CLOSE`, `ROLL`, `ADJUST`, `EXERCISE` | Same | Reused as the common result of every review rule |
-| Position review | `PositionAnalyzer.analyze_position` | `PositionReviewer` (calls `PositionAnalyzer`) | |
-| Signal to order | `Portfolio.analyze_signal` | `OrderPlanner` | |
+| Position review | `RiskManager.analyze_position()` → `PositionAnalyzer.analyze()` | `PositionReviewer` → `PositionAnalyzerRule` | Same analyzer API, new review-only cog and stored entry limits |
+| Signal to order | `OptionSignalPortfolio.analyze_signal()` / `create_order()` | `OrderPlanner` + `OptionProduct` | Planner emits; product selects and sizes |
 | Trade record | `Trade`, `TradeLedger` | `TradeLedger` (inside `Portfolio`), `TradeRecord` | |
 | Cash per ticker | `weight_map`, `allocated_cash_map` | `CashPerAsset` | |
 | Execution | `SimulatedExecutionHandler` | `Broker` | Simulator term |
 | Book approval | (none) / simulator `FillRouter` | `SignalRouting` (`DirectRouting`, `BookRouting`) | |
-| Option machinery | `RiskManager`, `OrderPicker`, `PositionAnalyzer`, cogs, `BaseSizer` | Same, unchanged | |
+| Option machinery | `RiskManager`, `OrderPicker`, `PositionAnalyzer`, cogs, sizers | Picker, data and review adapters | First slice bypasses aggregate `RiskManager` and `LimitsAndSizingCog`. Legacy sizers are deferred. |
 
 ## D. How the scheduler orders events
 
@@ -360,14 +359,14 @@ The `EventScheduler` hands out events by the key `(datetime, priority, sequence)
 
 | Priority | Events | Reason |
 |---|---|---|
-| 0 | `FillEvent`, `OrderRejectedEvent`, `CorporateAdjustmentEvent` | Outcomes are recorded first |
+| 0 | `FillEvent`, `CorporateAdjustmentEvent`, later `OrderRejectedEvent` | Outcomes are recorded first |
 | 1 | `PositionChangedEvent` | Strategies and rolls learn the outcome before anything new starts |
 | 2 | `OrderEvent`, `RollEvent`, `ExerciseEvent` | Work already in motion finishes before new work |
 | 3 | `SignalEvent` | New requests wait |
 | 4 | `CorporateEvent` family | Applied at their own stage |
 | 5 | `MarketEvent`, `StopEvent` | Announcements |
 
-Within a stage the engine processes events until the scheduler is empty for that day, then moves to the next stage. Future-dated events (delayed signals, corporate events, dividend pay dates, next-day review exits) are placed on their date and appear when the engine reaches that day.
+The engine drains staged work in order. For options, corporate forced closes, expiry and finalization take precedence over review/roll work for the same lot. Due review sells settle before delayed strategy intents, which settle before new strategy intents. Option delays count valid engine sessions; dates beyond the run are journaled instead of clamped.
 
 Errors stop the run by default and include the parent-event chain in the message. A logging-only mode is opt-in (D7).
 
@@ -382,8 +381,8 @@ trade/backtester_/event_driven/
 ├── events.py                ← Event base and concrete events
 ├── scheduler.py             ← EventScheduler
 ├── engine.py                ← EventDrivenBacktest: wires everything, runs the stages
-├── config.py                ← EngineConfig and nested configuration records
-├── journal.py               ← Journal (the run notebook)
+├── config/                  ← config package (like EventDriven/configs); EngineConfig first
+├── journal.py               ← Journal (event-driven run notebook; not simulator RunJournal)
 ├── adapters.py              ← as_book(): converters into SystematicMultiAsset
 ├── actors/
 │   ├── base.py              ← Actor, RunContext
@@ -397,11 +396,11 @@ trade/backtester_/event_driven/
 │   ├── corporate.py         ← CorporateEventActor
 │   └── contract_lifecycle.py← ContractLifecycleActor
 ├── routing/                 ← SignalRouting, DirectRouting, BookRouting
-├── review/                  ← ReviewRule, FinalizeRule, StopRule, PositionAnalyzerRule
+├── review/                  ← ReviewRule, PositionAnalyzerRule; stock stop rules later
 ├── cash/                    ← CashAllocator, SharedCash, CashPerAsset
 ├── fills/                   ← FillModel, CloseFill, QuoteFill, slippage, commission, RetryPolicy
 ├── products/                ← Product, StockProduct, OptionProduct, registry, router
-├── legacy/                  ← compatibility layer for RiskManager, OrderPicker, sizers
+├── data/                    ← loader registry, option data adapter and run-owned snapshots
 ├── corporate/               ← events, adjustments, handlers, sources, policy
 └── portfolio/               ← Portfolio, PortfolioView, positions, TradeLedger, CashLedger, changes, errors
 ```
@@ -412,11 +411,11 @@ Import rules: `ids` and `enums` import nothing from the package. Data-only modul
 
 **Read API** (the `PortfolioView`): `portfolio_id`, `initial_capital`, `cash`, `equity`, `market_value`, `realized_pnl`, `unrealized_pnl`, `income`, `gross_exposure`, `net_exposure`, `long_exposure`, `short_exposure` (always `0.0`), `leverage`, `n_open`, `positions()`, `position_for(strategy_key)`, `holdings_in(symbol)`, `running_pnl(strategy_key)`, `trades()`, `corporate_actions()`, `cash_ledger()`, `context(datetime)` (the object the book's `should_open` and `should_close` hooks read), and `snapshot(...)` (a `DailySnapshot` that `Journal` appends to the reused `DayRecorder` rows).
 
-**Changes** are applied through `apply_fill(fill)`, `apply_adjustment(adjustment)`, `mark(datetime, marks)`, `check_books()` and `reset()`. Each applied change returns a `PortfolioChange` (`Opened`, `Reduced`, `Closed` or `Adjusted`) that the manager announces as one `PositionChangedEvent`. The manager maps change to event with an exhaustive `match`, so a new change type cannot be forgotten.
+**Changes** are applied through `apply_fill(fill)`, `apply_adjustment(adjustment)`, `mark(datetime, marks)`, `check_books()` and `reset()`. Starting in Step 9, the manager publishes one `PositionChangedEvent` for each successfully applied change (`Opened`, `Reduced`, `Closed` or `Adjusted`) after synchronous strategy updates. The manager maps change to event with an exhaustive `match`, so a new change type cannot be forgotten.
 
-**Position model.** A position is identified by its strategy slot and `signal_id`, holds one or more lots, and each lot records instrument, quantity (always positive), entry date, entry price, entry costs, roll id and funding cash pool. A roll swaps lots inside one position.
+**Position model.** A position is identified by its strategy slot and `signal_id`. Each lot carries an instrument, positive quantity, remaining basis and entry costs, entry date, and funding pool. Option lots also carry the frozen entry limits and an identity distinct from the package ID. A roll replaces the old lot under the same signal ID, which retains combined P&L.
 
-**Missing prices.** `MissingMarkPolicy` decides whether a missing price carries the last price forward (with a warning) or stops the run. The default is chosen in Phase 2 to match the simulator.
+**Missing prices.** `MissingMarkPolicy` can carry forward the last observed mark with its date or stop the run. Ordinary option fills and current-session reviews require exact-session data. Step 9 forced-close orders can explicitly use a dated fallback mark.
 
 **Naming hazards.** The simulator already has `Portfolio` (positions only) and `Broker` (cash, positions and execution together); the old package has `OptionSignalPortfolio`. Always import the new class by its full module path and never import two `Portfolio` names into one module.
 
@@ -426,13 +425,13 @@ Import rules: `ids` and `enums` import nothing from the package. Data-only modul
 
 ## G. Cash allocation details
 
-`CashAllocator` interface: `pool_for(symbol)`, `pool_cash(pool)`, `total_cash`, `cash_by_symbol()` (what the legacy sizers read as `allocated_cash_map`), `fit_open(request) -> approved amount or zero with a reason`, `debit(pool, amount, reason)`, `credit(pool, amount, reason)`, `pool_equity(pool, positions)`, `reset()`.
+`CashAllocator` interface: `pool_for(symbol)`, `pool_cash(pool)`, `total_cash`, `cash_by_symbol()`, `fit_open(request) -> approved dollars or zero with a reason`, `debit(pool, amount, reason)`, `credit(pool, amount, reason)`, `pool_equity(pool, positions)`, `reset()`.
 
 - `SharedCash` holds one simulator `Account` and uses its trade-size rule, leverage cap, minimum cash and buying-power policy (`SCALE_DOWN` or skip) unchanged, long-side paths only.
 - `CashPerAsset` holds one `Account` per symbol, sized as `weight × initial capital × (1 − haircut)`, with unallocated cash left aside as in the old `__construct_weight_map`.
 - The `CashLedger` entry carries `pool` and a `CashReason` (`FILL_BUY`, `FILL_SELL`, `COMMISSION`, `DIVIDEND`, `MERGER_PROCEEDS`, `CASH_IN_LIEU`, ...).
 - The book's caps and `WipeoutGuard` use total equity. Per-pool wipeout is not planned (`ponytail:` revisit if a ticker's pool going to zero should stop only that ticker).
-- Legacy sizers also keep a "starting cash per position id" memory (`USE_CASH_EVERY_NEW_POSITION_ID`). That memory belongs to the sizer and is unaffected by the allocator choice.
+- Legacy sizer cash-memory policies are deferred with the sizers to Step 11.
 
 ## H. Corporate event details
 
@@ -445,7 +444,7 @@ Import rules: `ids` and `enums` import nothing from the package. Data-only modul
 | Event | Stock handler | Option handler |
 |---|---|---|
 | `SplitEvent` | Scale quantity if prices are raw; record as not applied otherwise | Unsupported policy |
-| `DividendEvent` | Credit `qty × amount` unless prices are total-return adjusted | No action |
+| `DividendEvent` | Credit `qty × amount` unless prices are total-return adjusted | Ordinary dividend stays in model inputs. A special dividend requiring a contract adjustment follows the unsupported-event policy. |
 | `StockDividendEvent` | Scale quantity (as a split) | Unsupported policy |
 | `MergerEvent` | Cash: force close at the cash price. Stock: swap instrument at the exchange ratio, credit any cash | Unsupported policy |
 | `SymbolChangeEvent` | Swap instrument at ratio 1 (strategy slot unchanged) | Unsupported policy |
@@ -466,11 +465,27 @@ Import rules: `ids` and `enums` import nothing from the package. Data-only modul
 
 ## I. Product details
 
-`Product` interface (abstract methods): `instrument_for(signal, datetime)`, `quote(instrument, datetime)`, `mark(instrument, datetime)`, `trade_size(signal, cash_view)`, `tradable(symbol, datetime)`, `price_basis()`, `contract_events(positions, datetime)` (default none). `Instrument` is one of `StockInstrument` or `OptionInstrument`, each with `contract_size`. Option details sit in a typed `OptionContract` (legacy trade id, expiry, strike, right). Cash flow is `direction_sign × quantity × price × contract_size`, computed in one function and nowhere else.
+`Product` owns instrument selection, quotes, marks, sizing and tradability. `ProductRouter` chooses the product per run, ticker or sleeve. The option instrument identifies one net package with a canonical ID, signed legs, expiries, strikes, rights and a multiplier. Option orders and fills carry the instrument, positive whole quantity, strategy key, signal ID, BUY/SELL, position effect, execution session and parent. Open orders and fills carry resolved limits and the approved budget.
 
-`OptionProduct` calls `RiskManager.get_order(OrderRequest)`, fills `tick_cash` from the cash allocator, and converts the returned legacy `NewPositionState` into typed instruments and quantities. The legacy code multiplies `tick_cash` by its contract multiplier internally, so the new code must not apply contract size to the same quantity twice. Phase 7 has a test that compares cash for a given order against the legacy engine.
+### Steps 7–9 option workflow
 
-A shared **product conformance test** runs against every registered product: marks exist for held instruments, cash flow signs are correct, instrument choice is repeatable, and quantities are positive.
+**Step 7 — Market data.** Build `DataLoader`, `DataRegistry`, and a lazy, run-owned `OptionDataLoader`; keep `StrategyBarsLoader` for stocks. Picker, product, broker and reviewer share one read-only `MarketData` view. Key derived snapshots by canonical package ID and session within the run. An exact-session snapshot includes net close premium, spread when available, unscaled net Greeks, dated strike and expiry per leg, spot, and chain spot. A missing required leg makes the package snapshot unavailable. A carried mark retains its observation date and is ineligible for ordinary fills and current-session review. Reuse existing providers through the data adapter and keep derived state separate from live/shared caches.
+
+**Step 8 — Signal to fill.**
+
+1. `SystematicMultiAsset` supplies decisions. `BookSignalSource` releases delayed intents before new decisions using the engine's delay mechanism. Due option review sells drain first. In each pass closes settle before opens and each fill is applied before the next admission. Option T+0 uses today's close; positive delays count engine sessions. Journal missing due dates without clamping to the last session. When finalization is enabled, suppress final-session opens and close held options before recording the final snapshot. With finalization disabled, valid due orders may fill and positions may remain open when the run ends.
+2. `OrderPlanner` handles routing, validates the position effect and direction, and asks `CashAllocator` for the approved open budget in account dollars after the strategy multiplier, cash floor, and buying-power rules. An option LONG thesis buys a call package, and a SHORT thesis buys a put package. The engine holds long net-debit packages, including verticals. Reject a genuine short position. An occupied strategy slot is a journaled skip; independent slots can hold the same contract.
+3. `OptionProduct` calls the picker adapter around legacy `OrderPicker.get_order()`. Selection runs on the execution date. The premium ceiling is the minimum of the configured scoring ceiling, any signal/product cap, and approved budget divided by the contract multiplier. Pass the ceiling as the picker's premium-unit cash and max-close inputs with `is_tick_cash_scaled=False`. Try a date-matched preset first; otherwise run legacy chain filtering, Greeks/IV enrichment, naked/vertical pairing and scoring, with stable contract-ID tie-breaking and one opposite-structure attempt when hybrid fallback is enabled. The picker returns the package or a failure. Discard its placeholder quantity, apply the same executable-price check to presets, and journal a selection failure without emitting an order.
+4. `OptionProduct` checks the exact-session finite positive net close against the open ceiling, then sizes the order. Use the largest whole package quantity that fits approved dollars, including per-leg commission. The default multiplier is 100 and the default commission is $0.65 per contract per leg. A configured delta cap further limits quantity to `floor(cap / abs(net package delta × multiplier))`; finite zero delta is unconstrained and missing/nonfinite delta is ineligible when the cap is active. Freeze the limit policy for the open order and fill: optional absolute delta cap in underlying-share equivalents, minimum calendar DTE (default 120), and maximum directional moneyness (default 1.15). The default delta cap is unset. Journal a zero-sized open without an order. `OrderPlanner` emits a fully sized `OrderEvent` after validation. A close uses the existing lot and never repicks. A review reduction targets the exact lot and a permitted remaining quantity, so a stale instruction cannot affect a replacement.
+5. `Broker` checks the quote, quantity, and current pool against the approved open budget. It fills the whole sized order at the close or journals a skip. The initial option path uses explicit per-leg commission and zero slippage. `cash_flow` applies the multiplier once to the premium; commission posts separately. `PortfolioManager` applies the `FillEvent` once, persists open limits on the filled lot, updates cash, holdings, basis and P&L, and runs `StrategySync` synchronously. Partial sells keep residual basis and leave the strategy open. Full closes clear it. The journal links signal, order, fill or skip and records one final snapshot per day.
+
+**Step 8 — Position review.** After regular trading and fresh marks, `PositionReviewer` runs `PositionAnalyzerRule` once per held strategy slot against its stored limits. The rule projects dated option/underlier snapshots, quantity, remaining basis, entry date, cash and position/signal/symbol P&L into the legacy `PositionAnalyzer.analyze()` via one review-only `BaseCog` per run. Keeping each slot separate prevents reconciliation by legacy trade ID from merging positions that share a contract. Use earliest-leg DTE and dated directional moneyness for each leg: chain spot divided by strike for calls, strike divided by chain spot for puts. DTE or moneyness roll recommendations take precedence over delta reductions. For an active delta cap, compare the absolute share-equivalent delta of the whole held lot with the cap and sell only enough to reach the permitted remaining quantity. HOLD creates no order. CLOSE and ADJUST are risk exits due at the next valid session's close, bypass book approval, and revalidate the target at execution. Missing review data follows the error policy; an action with no future session is journaled. ROLL is recorded in Step 8 and executed in Step 9.
+
+**Step 9 — Roll and forced exits.** `RollCoordinator` sells the old lot through `OrderPlanner` and `Broker`. It waits for a matching full-close `PositionChangedEvent` after settlement, then sends the replacement through normal open admission, selection and sizing with the original signal ID, thesis and limits and the same roll ID. Exclude the old package before ranking, including on hybrid fallback. If it is the only candidate, the replacement is unavailable. A failed or partial close never opens a replacement; failed replacement leaves the slot flat; duplicate outcomes do not create duplicates. Ordinary underlying dividends affect model inputs and create no option cash movement. Unsupported contract events use the most recent valid mark at or before the event. Expiry closes on or before the first leg's last tradable session using its close or a dated prior mark. Reject opens after the last tradable session. If no valid price is available for a forced exit, journal the unresolved lot and apply the error policy. Forced exits use the same broker and portfolio path with an explicit reason and mark date where applicable. For the same lot, precedence is corporate forced close, expiry, finalization, then queued review or roll work.
+
+**Reuse and deferrals.** Keep picker, market data and review calls behind narrow adapters. Step 8 bypasses the aggregate `RiskManager.get_order()`, `LimitsAndSizingCog`, and the portfolio shim. The first options release defers `DefaultSizer`, `ZscoreRVolSizer`, liquidity haircuts, retries and `OrderRejectedEvent`, option slippage models, exercise and assignment, and option contract adjustment to Step 11. Ordinary option failures are journaled without automatic retry.
+
+The [Steps 7–9 checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md#steps-79--implementation-contract-for-the-legacy-options-path) defines the legacy branch crosswalk and acceptance cases 7A–7C, 8A–8E, and 9A–9D.
 
 ## J. Strategy conversion details
 
@@ -490,11 +505,11 @@ A shared **product conformance test** runs against every registered product: mar
 | Group | Contents |
 |---|---|
 | Capital | `cash_allocation` (`SharedCash(...)` or `CashPerAsset(weights, haircut)`), initial cash, minimum cash, costs |
-| Products | `ProductSelection` (default, by symbol, by sleeve) and one typed config record per product, including `price_basis` |
-| Fills | fill model, fill timing, slippage, commission, seed, retry policy |
-| Signals | `tplusn` override, `enforce_open_on_signal`, `max_open_retries`, `short_signal_policy` |
+| Products | `ProductSelection` by run, symbol or sleeve; typed product settings for price basis, option scoring, premium caps and review limits |
+| Fills | Initial option close fills with explicit per-contract-per-leg commission. Option liquidity, retries, and slippage models are Step 11. |
+| Signals | `tplusn` override and short-signal policy. Option delays count engine sessions. |
 | Corporate | source, default price basis, unsupported-event policy, cash timing, fractional-share policy |
-| Policy | review rules, whether review exits need approval (default no), wipeout floor |
+| Policy | Option review limits, finalization, and wipeout floor. Review exits bypass book approval. |
 | Reporting | `record_events`, `validate_events` (D19), error policy (stop by default) |
 
 ## L. What we reuse, wrap or drop
@@ -505,11 +520,12 @@ A shared **product conformance test** runs against every registered product: mar
 | `Account` | simulator | Reuse inside `SharedCash` and `CashPerAsset` |
 | `SimulationResult`, `TradeRecord`, `DailySnapshot`, `DayRecorder` rows, `ResultBuilder` | simulator | Reuse unchanged |
 | Simulator `Portfolio`, `Broker`, `ExecutionEngine` | simulator | Do not reuse as classes; the ideas become `Portfolio`, `Broker` actor and `PortfolioManager` |
-| `RiskManager`, `OrderPicker`, `PositionAnalyzer`, cogs, `BaseSizer` and its subclasses | `EventDriven` | **Keep unchanged**, wrapped by `OptionProduct`, `PositionAnalyzerRule` and the compatibility layer |
-| Compatibility layer | new, in `legacy/` | Gives the old sizers what they ask of their portfolio (`allocated_cash_map`, `get_underlier_data`, `initial_capital`) and nothing else |
-| `RMAction` family, `OrderRequest`, `NewPositionState`, option configs, `LiquidityPolicy` | `EventDriven` | Reuse unchanged |
+| `OrderPicker`, option data providers, `PositionAnalyzer.analyze()` | `EventDriven` and `trade.datamanager` | Reuse through narrow adapters. Create per-run picker and reviewer; one review-only cog evaluates held lots. |
+| `BaseSizer` / `DefaultSizer` / `ZscoreRVolSizer` | `EventDriven` | Deferred to Step 11 (D18). |
+| `RiskManager.get_order()`, `LimitsAndSizingCog`, `LegacyPortfolioShim` | Legacy aggregate and older bridge design | Bypassed by Step 8. `OptionProduct` sizes; `PortfolioManager` persists limits; `PositionReviewer` applies them. |
+| `RMAction` and `OrderRequest` | `EventDriven` | Translate at review and picker adapter boundaries. `NewPositionState` and `LiquidityPolicy` are outside the first options slice. |
 | Event names (`MarketEvent`, `SignalEvent`, `OrderEvent`, `FillEvent`, `RollEvent`, `ExerciseEvent`) | `EventDriven.event` | Recreate as typed classes with the same names and meaning; the old classes stay untouched |
-| `SignalID`, `TradeID`, `PositionEffect`, `SignalTypes` | `EventDriven.types` | Reuse (D1) |
+| `SignalID`, `TradeID`, `PositionEffect`, `SignalTypes` | this package | **Own them here** (D1). Step 1 moved `SignalID`, `PositionEffect`, and `StrategyKey` into `ids` / `enums`. Optional later: re-export from `EventDriven.types` for old imports |
 | Dividend schedules, split factors | `trade.datamanager`, `trade.helpers.helper` | Wrap in `DataManagerCorporateEvents` |
 | Old `EventScheduler` and per-date queues, `new_portfolio`, old `Trade` | `EventDriven` | Not used |
 
@@ -522,15 +538,15 @@ A shared **product conformance test** runs against every registered product: mar
 | 1 | `calculate_ib_commission` is called in `event.py` but defined nowhere, so a `FillEvent` without a commission fails | Commission is always supplied by the `FillModel` |
 | 2 | The SELL path in `update_positions_on_fill` reads state before checking and does `return ValueError` instead of raising | The `Portfolio` validates first and raises; the manager never swallows errors |
 | 3 | `analyze_multiasset_strategy` uses attributes before its `None` check | Conversion happens once, up front |
-| 4 | Liquidity failures reschedule an order with no limit | A capped `RetryPolicy`, then `OrderRejectedEvent` |
-| 5 | A random number is drawn even when unused, changing results | One seeded generator, drawn only when needed |
+| 4 | Liquidity failures reschedule an order with no limit | Step 8 journals ordinary failures without retry. Step 11 can add bounded retries and `OrderRejectedEvent`. |
+| 5 | A random number is drawn even when unused, changing results | Step 8 uses zero option slippage. Seeded option models are deferred to Step 11. |
 | 6 | Module-level caches contaminate runs in one process | No module-level state in the new package |
 | 7 | `TradeLedger.update` rebuilds a DataFrame on every entry | The ledger appends to a list and builds the table once |
 | 8 | Symbol conflicts are resolved by recursive requeue | A fixed priority rule |
 | 9 | Rolls are detected by walking parent events | An explicit `roll_id` and `RollCoordinator` |
 | 10 | Cash is split per symbol with no alternative | `CashAllocator` family |
 | 11 | `raise_errors` defaults to false | Stop by default |
-| 12 | The ×100 contract size is scattered | One cash-flow function (legacy ×100 inside `RiskManager` is tested, not duplicated) |
+| 12 | The ×100 contract size is scattered | One normalized premium cash-flow path. Step 8 compares a fixed order with legacy cash flow under matching costs. |
 | 13 | No corporate event handling | The corporate event process |
 | 14 | A legacy README that is out of date | This plan |
 
@@ -538,20 +554,20 @@ A shared **product conformance test** runs against every registered product: mar
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Import cycle between the new package and `EventDriven.types` (also imported by `_strategy.py`) | Import failure | A Phase 0 import test; keep data-only modules free of Actor imports |
-| A sequential dependency inside a day that the rules miss | Subtle differences from the simulator | Parity tests in Phases 2 and 3; an ordering test for every new event |
-| Legacy option code keeps global state | Runs contaminate each other | Create legacy objects per run; add a "two runs in one process" test |
-| The compatibility layer grows beyond what the old sizers need | A second portfolio class by stealth | It exposes a fixed short list of attributes; additions need a plan entry |
+| Import cycle if this package and `EventDriven.types` / `_strategy` / simulator pull each other | Import failure | Types owned here; optional EventDriven re-export only later; keep data-only modules free of Actor imports; Phase 0 import test |
+| A sequential dependency inside a day that the rules miss | Wrong fills or cash | Event-loop acceptance cases; ordering tests; optional Simulator cross-check only where stories are meant to line up |
+| Legacy option code keeps global state | Runs contaminate each other | Run-owned derived caches and picker/review instances. Step 7 tests overlapping runs and verifies shared caches survive. |
+| Sizing and review lookup drift | Accepted orders lack usable limits, or slots with a common package collide | Persist resolved limits on each held lot and exercise independent slots in Step 8. |
 | Splits or dividends counted twice | Wrong quantity, cash and profit | Declared price basis, "not applied" records, a no-double-counting test |
 | Ambiguous dividend dates | Wrong entitlement day | Confirm date meaning (D13); keep `StaticCorporateEvents` for tests |
 | A short signal reaching a stock sleeve | A position the engine cannot represent | Skip with a reason; the portfolio raises if one slips through; both tested |
-| Options through a split without contract adjustment | Marks jump, equity wrong | Default close-and-record until Phase 9 |
-| `Simulator` supports shorts, `event_driven` does not | False parity failures | Parity cases use long-only strategies |
-| Validation cost on large runs | Slow runs | Benchmark in Phase 0; switchable (D19) |
+| Options through a split without contract adjustment | Marks jump, equity wrong | Step 9 closes at a recorded dated mark; contract adjustment is a Step 11 extra. |
+| Treating this package as a Simulator replacement | Wrong product goal; false "parity" failures | Framing settled: different engine; cross-checks are optional and long-only only |
+| Validation cost on large runs | Slow runs | Benchmark early; switchable event validation (D19) |
 | Name confusion with the simulator's `Portfolio`/`Broker`/`SkipEvent` and old `EventScheduler` | Wrong class imported | Import by full module path; tests import both and assert they differ |
-| Live repos broken by accident | Production risk | No edits under `EventDriven/`; an import check for the live entry points |
+| Live repos broken by accident | Production risk | No live-behaviour edits under `EventDriven/`; optional types re-export is separate |
 
-**Changelog.**
+**Changelog.** Earlier entries describe the design at the time of each revision.
 
 | Date | Change |
 |---|---|
@@ -559,4 +575,8 @@ A shared **product conformance test** runs against every registered product: mar
 | 2026-11-01 | Revision 2: long-only invariant, corporate event process, typing standards, phases renumbered. |
 | 2026-11-01 | Revision 3: `Portfolio` (information) and `PortfolioManager` (steward) as two classes. |
 | 2026-11-01 | Revision 4: restructured into a plain-English Part 1 and a developer Part 2. Protocols replaced by base classes everywhere. Phase markers, `AdmitNext`, retry and skip events removed; the complete event list now reuses all six EventDriven events. "Bus" replaced by `EventScheduler`. `Sizer` renamed `OrderPlanner`; trade size is decided by the product and the legacy sizers, affordability by `CashAllocator`. `ReviewActor` renamed `PositionReviewer` and built on `PositionAnalyzer` and the existing `RMAction` family. `CashAllocator` family added (`SharedCash`, `CashPerAsset`). Legacy `RiskManager`, `OrderPicker`, `PositionAnalyzer`, cogs and sizers kept behind a compatibility layer. Validation mixin guidance added, and `slots=True` dropped from the standard. Decisions D17 to D19 added. |
-| 2026-12-06 | Revision 5: D1 settled (types live here; optional EventDriven re-export later). D12 settled (always mypy). Clarified that `event_driven` is not a Simulator replacement — it is a different, event-driven style of backtest. |
+| 2026-12-06 | Revision 5: D1 settled (types live here; optional EventDriven re-export later). D12 settled then revised: no mypy; ruff + runtime mixins. Clarified that `event_driven` is not a Simulator replacement — it is a different, event-driven style of backtest. |
+| 2026-12-06 | Revision 6: Folded CLASS_DESIGN and stakeholder decisions through Part 1 and Part 2. D18 settled (legacy sizers later). Build order points at the audit thin-slice checklist; Phase 2/3 acceptance is event-loop first, Simulator cross-check optional. |
+| 2026-12-06 | Revision 7: D12 revised — drop mypy; keep ruff and runtime validation mixins. |
+| 2026-12-06 | Revision 8: `config/` package (like EventDriven/configs). Step 1 bar preload is temporary; fill/mark data later loads on demand (see market_timeseries). Types in use moved into `ids`/`enums`. `CashEntry` is the CashLedger row. New `EventScheduler` is heap-based (not old Queue scheduler). `Trade`/`trade.py` not lifted — use simulator `TradeRecord` + `TradeLedger`. |
+| 2026-12-11 | Revision 9: Align Steps 7–9 with the audit checklist. Define picker, product, cash, planner, broker, and review ownership; add option data isolation, next-session review, and the roll and forced-exit workflow. |
