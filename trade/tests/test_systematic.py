@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from EventDriven.types import PositionEffect, SignalID
-from trade.backtester_._multi_asset_strategy import MultiAssetStrategy
+from trade.backtester_._multi_asset_strategy import MultiAssetSignals, MultiAssetStrategy
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_.data import PTDataset
 from trade.backtester_.simulator import Simulator
@@ -159,8 +159,31 @@ def test_sleeve_from_multiasset(data: dict) -> None:
 
 
 # ---------------------------------------------------------------------- #
-# Routing and parity
+# Same-day signal transmit (no tplusn)
 # ---------------------------------------------------------------------- #
+def test_generate_signals_on_date_returns_multi_asset_signals(
+    data: dict, sleeves: List[Sleeve]
+) -> None:
+    """Book returns MultiAssetSignals for every child; delay stays with the engine."""
+    book = SystematicMultiAsset(sleeves, data, start_trading_date="2020-03-02", tplusn=1)
+    children = book.build()
+    day = "2020-06-01"
+    signals = book.generate_signals_on_date(day, children)
+
+    assert isinstance(signals, MultiAssetSignals)
+    assert signals.date == day
+    assert set(signals.open_signals) == set(children)
+    assert set(signals.close_signals) == set(children)
+    assert all(isinstance(d, TradeDecision) for d in signals.open_signals.values())
+    assert all(isinstance(d, TradeDecision) for d in signals.close_signals.values())
+
+    ## filter_actionable drops non-ok rows; child tplusn is untouched here.
+    actionable = book.generate_signals_on_date(day, children, filter_actionable=True)
+    assert all(d.ok for d in actionable.open_signals.values())
+    assert all(d.ok for d in actionable.close_signals.values())
+    assert all(child.tplusn == 1 for child in children.values())
+
+
 def test_default_book_matches_plain_simulator(data: dict, sleeves: List[Sleeve]) -> None:
     """With default hooks the book path must equal today's Simulator on the same children."""
     book = SystematicMultiAsset(sleeves, data)

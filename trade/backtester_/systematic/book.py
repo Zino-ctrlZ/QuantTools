@@ -17,10 +17,12 @@ Core Dataclasses:
 Processing Flow:
     1. ``__init__`` freezes a ``BookSpec`` and validates all of it at once.
     2. ``set_rules`` swaps in a new, re-validated spec.
-    3. ``simulate`` (or ``Simulator(book, ...)``) builds fresh children and runs
+    3. ``generate_signals_on_date`` asks built children for same-day opens/closes
+       (no ``tplusn``); engines schedule delay after receiving ``MultiAssetSignals``.
+    4. ``simulate`` (or ``Simulator(book, ...)``) builds fresh children and runs
        them, asking the book before each fill: rank same-day opens, then ``should_open``
        per candidate against a fresh portfolio snapshot.
-    4. ``optimize`` wraps ``ParamOptimizer``: shared book via ``with_trial_params``,
+    5. ``optimize`` wraps ``ParamOptimizer``: shared book via ``with_trial_params``,
        or ``per_asset=True`` for the solo ticker loop.
 
 Usage:
@@ -41,6 +43,7 @@ from typing import Any, ClassVar, Dict, List, Literal, Mapping, Optional, Sequen
 import numpy as np
 import pandas as pd
 
+from trade.backtester_._multi_asset_strategy import MultiAssetSignals
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_.data import PTDataset
 from trade.backtester_.mixins.contract import ParamContractMixin
@@ -59,6 +62,7 @@ from trade.backtester_.systematic.core import (
 )
 from trade.backtester_.systematic.errors import BookConfigError, ConfigIssue
 from trade.helpers.Logging import setup_logger
+from trade.helpers.helper import to_datetime
 
 ## Same input shapes MultiAssetStrategy.set_rules accepts, plus sleeve selectors as dict keys.
 RulesInput = Union[Rule, Sequence[Any], Mapping[str, Any]]
@@ -292,6 +296,50 @@ class SystematicMultiAsset(PortfolioBook, ParamContractMixin):
             tplusn=self.spec.tplusn,
             rules=self.spec.rules,
         )
+
+    def generate_signals_on_date(
+        self,
+        current_date: Union[datetime, str],
+        children: Mapping[str, StrategyBase],
+        *,
+        filter_actionable: bool = False,
+    ) -> MultiAssetSignals:
+        """Return same-day open and close decisions for every child.
+
+        Mirrors ``MultiAssetStrategy.generate_signals_on_date``: keys are
+        ``"{sleeve}:{ticker}"``, values are ``TradeDecision``. This method does
+        **not** apply ``tplusn``; EventDriven / Simulator schedule delay after
+        receiving these signals.
+
+        Args:
+            current_date: Bar date to query (``datetime`` or ``YYYY-MM-DD``).
+            children: Live child map for this run (usually from ``build`` or the
+                engine's strategy registry). The book does not keep children.
+            filter_actionable: When True, drop decisions with ``ok=False``.
+
+        Returns:
+            ``MultiAssetSignals`` for ``current_date`` with open and close maps.
+        """
+        ## Normalize once so MultiAssetSignals.date stays a plain date string.
+        date_str = to_datetime(current_date).strftime("%Y-%m-%d")
+        opens: Dict[str, TradeDecision] = {}
+        closes: Dict[str, TradeDecision] = {}
+        for key, strategy in children.items():
+            opens[str(key)] = strategy.should_open(date=date_str)
+            closes[str(key)] = strategy.should_close(date=date_str)
+        if filter_actionable:
+            opens = {key: decision for key, decision in opens.items() if decision.ok}
+            closes = {key: decision for key, decision in closes.items() if decision.ok}
+        logger.info(
+            "%s.generate_signals_on_date date=%s n_children=%s n_open_ok=%s n_close_ok=%s filter_actionable=%s",
+            type(self).__name__,
+            date_str,
+            len(children),
+            sum(1 for d in opens.values() if d.ok),
+            sum(1 for d in closes.values() if d.ok),
+            filter_actionable,
+        )
+        return MultiAssetSignals(date=date_str, open_signals=opens, close_signals=closes)
 
     def simulate(
         self,
