@@ -940,7 +940,7 @@ class StrategyBase(ParamContractMixin, MarketDataMixin, ABC):
         )
 
     def simulate(
-        self, finalize: bool = True, enforce_open_on_signal: bool = False, enforce_close_on_signal: bool = False
+        self, finalize: bool = True
     ) -> Tuple[List[Dict[str, Any]], pd.Series]:
         """Run a backtest of this strategy alone through ``Simulator``.
 
@@ -954,8 +954,6 @@ class StrategyBase(ParamContractMixin, MarketDataMixin, ABC):
 
         Args:
             finalize: If True, close any open position at the end of the simulation.
-            enforce_open_on_signal: Re-check open signal at t+n execution time.
-            enforce_close_on_signal: Re-check close signal at t+n execution time.
 
         Returns:
             Tuple of:
@@ -983,8 +981,6 @@ class StrategyBase(ParamContractMixin, MarketDataMixin, ABC):
             wipeout_floor=-np.inf,
             strategy_keys=[key],
             finalize=finalize,
-            enforce_open_on_signal=enforce_open_on_signal,
-            enforce_close_on_signal=enforce_close_on_signal,
         ).run()
         return trade_records_to_legacy_events(result.trades[key]), result.eq.rename("equity")
 

@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import unittest
-from typing import Iterable, Optional
 
 import numpy as np
 import pandas as pd
 
-from EventDriven.types import PositionEffect, SignalID
-from trade.backtester_._strategy import StrategyBase, TradeDecision
-from trade.backtester_._types import SideInt
-from trade.backtester_.data import PTDataset
+from trade.backtester_._strategy import StrategyBase
 from trade.backtester_.simulator import (
     BuyingPowerPolicy,
     Simulator,
@@ -22,73 +18,8 @@ from trade.backtester_.simulator import (
     extended_stats,
     yearly_returns,
 )
-
-
-def _make_dataset(closes: list[float], ticker: str = "TEST") -> PTDataset:
-    """Build a minimal OHLCV dataset on business days from 2020-01-01."""
-    dates = pd.date_range("2020-01-01", periods=len(closes), freq="B")
-    frame = pd.DataFrame(
-        {"Open": closes, "High": closes, "Low": closes, "Close": closes, "Volume": 1_000},
-        index=dates,
-    )
-    return PTDataset(ticker, frame)
-
-
-class _ScriptedStrategy(StrategyBase):
-    """Open and close long positions on fixed bar indices."""
-
-    bt_params = {"opens": (), "closes": ()}
-
-    def __init__(
-        self,
-        data: PTDataset,
-        start_trading_date: Optional[str] = None,
-        ticker: Optional[str] = None,
-        tplusn: int = 0,
-        *,
-        opens: Iterable[int] = (),
-        closes: Iterable[int] = (),
-    ) -> None:
-        """Store the scripted bar indices and initialize the base strategy."""
-        self._opens = set(opens)
-        self._closes = set(closes)
-        self._signal_id = SignalID("test::USO20200101LONG")
-        super().__init__(data, start_trading_date=start_trading_date, ticker=ticker or data.name, tplusn=tplusn)
-
-    def setup(self) -> None:
-        """No indicators required for scripted tests."""
-
-    def open_action(self, *, signal_id=None, entry_price=None, side=None, date=None, index=None) -> None:
-        """Record position info via the base implementation."""
-        super().open_action(signal_id=signal_id, entry_price=entry_price, side=side, date=date, index=index)
-
-    def close_action(self, *, date=None, index=None) -> None:
-        """Clear position info via the base implementation."""
-        super().close_action(date=date, index=index)
-
-    def is_open_signal(self, *, date: pd.Timestamp = None, index: int = None) -> bool:
-        """Return True on scripted open bars."""
-        idx, _ = self._resolve(date=date, index=index)
-        return idx in self._opens
-
-    def is_close_signal(self, *, date: pd.Timestamp = None, index: int = None) -> bool:
-        """Return True on scripted close bars."""
-        idx, _ = self._resolve(date=date, index=index)
-        return idx in self._closes
-
-    def should_open(self, *, date: pd.Timestamp = None, index: int = None) -> TradeDecision:
-        """Open long on scripted bars when flat."""
-        if not self.is_open_signal(date=date, index=index) or self.position_open:
-            return TradeDecision(ok=False, side=0)
-        return TradeDecision(
-            ok=True, side=int(SideInt.BUY), pos_effect=PositionEffect.OPEN, signal_id=self._signal_id
-        )
-
-    def should_close(self, *, date: pd.Timestamp = None, index: int = None) -> TradeDecision:
-        """Close on scripted bars when in a position."""
-        if not self.position_open or not self.is_close_signal(date=date, index=index):
-            return TradeDecision(ok=False, side=0)
-        return TradeDecision(ok=True, side=int(SideInt.BUY), pos_effect=PositionEffect.CLOSE, signal_id="N/A")
+from trade.tests.event_driven.fixtures import ScriptedStrategy as _ScriptedStrategy
+from trade.tests.event_driven.fixtures import make_dataset as _make_dataset
 
 
 class TestStrategySimulateDelegation(unittest.TestCase):
@@ -131,16 +62,6 @@ class TestStrategySimulateDelegation(unittest.TestCase):
         self.assertEqual([t["action"] for t in trades], ["open"])
         self.assertAlmostEqual(equity.iloc[-1], 1.2)
 
-    def test_enforce_open_drops_stale_delayed_open(self) -> None:
-        """With t+1 and enforcement on, an open whose signal is gone at execution never fills."""
-        data = _make_dataset([100.0, 110.0, 120.0])
-        strategy = _ScriptedStrategy(data, tplusn=1, opens=[0], closes=[])
-
-        trades, _ = strategy.simulate(enforce_open_on_signal=True)
-        self.assertEqual(trades, [])
-
-        trades, _ = strategy.simulate(enforce_open_on_signal=False)
-        self.assertEqual(trades[0]["date"], data.data.index[1])
 
 
 class TestCommissionAndSlippage(unittest.TestCase):

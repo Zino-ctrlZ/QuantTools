@@ -308,8 +308,6 @@ class SystematicMultiAsset(PortfolioBook, ParamContractMixin):
         start_date: Optional[Union[datetime, str]] = None,
         risk_free_rate: float = 0.0,
         finalize: bool = True,
-        enforce_open_on_signal: bool = False,
-        enforce_close_on_signal: bool = False,
         track_exposure: bool = True,
         stats_level: Literal["full", "lean"] = "full",
     ) -> SimulationResult:
@@ -331,15 +329,6 @@ class SystematicMultiAsset(PortfolioBook, ParamContractMixin):
             start_date: First date to trade and record; ``None`` uses the book/children starts.
             risk_free_rate: Yearly rate for risk-adjusted scores in ``full_stats``.
             finalize: Close leftover positions on the last day when True.
-            enforce_open_on_signal: Only matters when a child uses ``tplusn > 0``.
-                When False (default), a pending open fills on its due date even if
-                the open signal has flipped off. When True, ``should_open`` is
-                checked again on the fill bar and the open is dropped unless still
-                ``ok``. No effect with ``tplusn=0``.
-            enforce_close_on_signal: Same delay/re-check for closes when
-                ``tplusn > 0``. When False (default), pending closes fill even if
-                the close signal is gone. When True, ``should_close`` must still be
-                ``ok`` on the fill bar. Independent of ``enforce_open_on_signal``.
             track_exposure: Keep exposure curves and summaries on the result.
                 Forced off when ``stats_level="lean"``.
             stats_level: ``"full"`` builds all summaries; ``"lean"`` keeps equity
@@ -369,8 +358,6 @@ class SystematicMultiAsset(PortfolioBook, ParamContractMixin):
             start_date=start_date,
             risk_free_rate=risk_free_rate,
             finalize=finalize,
-            enforce_open_on_signal=enforce_open_on_signal,
-            enforce_close_on_signal=enforce_close_on_signal,
             track_exposure=track_exposure,
             stats_level=stats_level,
         ).run()

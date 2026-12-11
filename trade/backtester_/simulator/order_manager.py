@@ -1,8 +1,8 @@
 """Delayed order lifecycle for ``tplusn`` fills.
 
 ``OrderManager`` stores pending opens and closes until their fill date. The
-simulator creates orders from strategy decisions; this class only schedules,
-releases due orders, and optionally cancels them when signal enforcement fails.
+simulator creates orders from strategy decisions; this class only schedules
+and releases due orders. Due fills always go through (no signal re-check).
 
 Comment density: orchestration
 
@@ -11,17 +11,17 @@ Core Classes:
 
 Processing Flow:
     1. ``schedule`` parks an order under its execution timestamp.
-    2. ``due`` pops that day's orders and keeps those that pass ``still_valid``.
+    2. ``due`` pops that day's orders in schedule order.
     3. ``reset`` clears the book for a new ``Simulator.run``.
 
 Risk/Assumptions:
     Immediate (``tplusn=0``) orders never enter this queue; the sim fills them
-    directly. Enforcement callbacks belong to the simulator (it owns strategies).
+    directly. A parked order fills on its due bar even if ``should_*`` flipped off.
 """
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from typing import Dict, List
 
 import pandas as pd
 
@@ -29,9 +29,6 @@ from trade.backtester_.simulator.core import PendingOrder
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger(__name__)
-
-## Caller decides whether a delayed order is still live on the fill bar.
-StillValidFn = Callable[[PendingOrder, pd.Timestamp], bool]
 
 
 class OrderManager:
@@ -60,17 +57,16 @@ class OrderManager:
         """
         self._pending.setdefault(exec_ts, []).append(order)
 
-    def due(self, ts: pd.Timestamp, still_valid: StillValidFn) -> List[PendingOrder]:
-        """Pop and return orders due on ``ts`` that still pass validation.
+    def due(self, ts: pd.Timestamp) -> List[PendingOrder]:
+        """Pop and return every order due on ``ts``.
 
         Args:
             ts: Fill date being processed.
-            still_valid: Returns False to cancel (e.g. enforce_*_on_signal).
 
         Returns:
-            Orders to attempt filling today, in schedule order.
+            Orders to fill today, in schedule order.
         """
-        return [order for order in self._pending.pop(ts, []) if still_valid(order, ts)]
+        return list(self._pending.pop(ts, []))
 
     def cancel_all(self) -> None:
         """Cancel every pending order (same as ``reset``; named for clarity)."""

@@ -104,8 +104,6 @@ class Simulator:
         start_date: Optional[Union[datetime, str]] = None,
         risk_free_rate: float = 0.0,
         finalize: bool = True,
-        enforce_open_on_signal: bool = False,
-        enforce_close_on_signal: bool = False,
         track_exposure: bool = True,
         stats_level: Literal["full", "lean"] = "full",
     ) -> None:
@@ -147,19 +145,6 @@ class Simulator:
                 returns in ``full_stats``.
             finalize: If True, close every leftover position on the last day so
                 every trade has an exit. If False, open trades stay marked to market.
-            enforce_open_on_signal: Only matters when a strategy uses ``tplusn > 0``
-                (signal on one bar, fill ``tplusn`` bars later). When False (default),
-                a pending open fills on its due date even if the open signal has
-                already flipped off. When True, the simulator calls
-                ``should_open`` again on the fill bar and drops the pending open
-                unless that decision is still ``ok``. With ``tplusn=0`` (fill on
-                the signal bar), this flag has no effect because there is no delay.
-            enforce_close_on_signal: Same delay/re-check idea for closes. Only
-                matters when ``tplusn > 0``. When False (default), a pending close
-                fills on its due date even if the close signal is gone. When True,
-                ``should_close`` is checked again on the fill bar and the pending
-                close is dropped unless it is still ``ok``. Independent of
-                ``enforce_open_on_signal``; you can enforce one side and not the other.
             track_exposure: If True (default), keep daily how much is invested,
                 long vs short, leverage, and how much each strategy holds, plus
                 summary tables on the result. Turn off when you only care about
@@ -191,8 +176,6 @@ class Simulator:
         self.start_date: Optional[pd.Timestamp] = pd.Timestamp(to_datetime(start_date)) if start_date else None
         self.risk_free_rate = float(risk_free_rate)
         self.finalize = finalize
-        self.enforce_open_on_signal = enforce_open_on_signal
-        self.enforce_close_on_signal = enforce_close_on_signal
         self.stats_level: Literal["full", "lean"] = stats_level
         ## Lean never needs daily exposure frames; force that off so snapshots stay cheap.
         self.track_exposure = bool(track_exposure) and stats_level == "full"
@@ -514,20 +497,8 @@ class Simulator:
 
     def _execute_pending(self, ts: pd.Timestamp) -> None:
         """Fill orders that were delayed from an earlier signal and come due today."""
-        due = self.orders.due(ts, self._still_valid)
+        due = self.orders.due(ts)
         self.fill_router.fill(due, ts)
-
-    def _still_valid(self, order: PendingOrder, ts: pd.Timestamp) -> bool:
-        """Return whether a delayed order should still fill on ``ts``."""
-        enforce = self.enforce_open_on_signal if order.pos_effect == PositionEffect.OPEN else self.enforce_close_on_signal
-        if not enforce:
-            return True
-        strategy = self.strategies[order.strategy_key]
-        i = self._bar_index(order.strategy_key, ts)
-        if i is None:
-            return False
-        decision = strategy.should_open(index=i) if order.pos_effect == PositionEffect.OPEN else strategy.should_close(index=i)
-        return decision.ok
 
     # ------------------------------------------------------------------ #
     # Result
