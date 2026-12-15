@@ -2,11 +2,13 @@
 
 Provides band/ATR dataframe builders and O(1) single-bar ATR trail updates.
 Live remake catch-up lives on ``LiveAtrTrailStrategyBase`` (in-memory walk).
+Also re-exports ``genhurst`` (generalized Hurst exponent).
 
 Core Functions:
         compute_atr_loss: ATR distance series for trailing stops.
         update_atr_trail_long: Single-bar long trail ratchet.
         update_atr_trail_short: Single-bar short trail ratchet.
+        genhurst: Generalized Hurst exponent H(q) for a 1-D series.
 """
 
 from __future__ import annotations
@@ -19,7 +21,24 @@ import numpy as np
 import warnings
 from typing import Optional
 
+from trade.backtester_.genhurst import genhurst
+
 warnings.filterwarnings("ignore")
+
+__all__ = [
+    "create_bbands_dataframe",
+    "create_atx_dataframe",
+    "create_atr_dataframe",
+    "compute_atr_loss",
+    "update_atr_trail_long",
+    "update_atr_trail_short",
+    "wilders_average",
+    "exponential_average",
+    "hull_average",
+    "simple_average",
+    "atr_trailing_stop",
+    "genhurst",
+]
 
 def create_bbands_dataframe(data, length=20, std=2) -> pd.DataFrame:
     bbands = ta.bbands(pd.Series(data["close"]), length=length, std=std)
