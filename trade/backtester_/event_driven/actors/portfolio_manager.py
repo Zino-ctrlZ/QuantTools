@@ -11,7 +11,12 @@ from typing import Dict, Iterator, List, Optional, Type
 from trade.backtester_.event_driven.actors.base import PortfolioManagerBase, RunContext
 from trade.backtester_.event_driven.actors.signal_source import StrategySync
 from trade.backtester_.event_driven.data import BacktestMarketData
-from trade.backtester_.event_driven.enums import CloseReason, Direction, MissingMarkPolicy, Stage
+from trade.backtester_.event_driven.enums import (
+    CloseReason,
+    FillDirection,
+    MissingMarkPolicy,
+    Stage,
+)
 from trade.backtester_.event_driven.events import Event, FillEvent, StopEvent
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.portfolio import Portfolio
@@ -93,7 +98,7 @@ class PortfolioManager(PortfolioManagerBase):
         if not isinstance(event, FillEvent):
             return None
         key = StrategyKey(event.strategy_key)
-        if event.direction is Direction.BUY:
+        if event.direction is FillDirection.BUY:
             ## Strategy state first so entry_info sees the open; then books + trade row.
             entry_info = self._sync.open_action(
                 key,

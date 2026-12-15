@@ -17,13 +17,12 @@ from typing import Iterable, Optional, Union
 
 import pandas as pd
 
-## TradeDecision still type-checks against EventDriven.types; convert to
-## event_driven enums only when building package events (see BookSignalSource).
-from EventDriven.types import PositionEffect, SignalID
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_._types import SideInt
 from trade.backtester_.data import PTDataset
 from trade.backtester_.event_driven.data import ScriptedMarketDataSource
+from trade.backtester_.event_driven.enums import PositionEffect
+from trade.backtester_.event_driven.ids import SignalID
 
 ## Harness default: copy strategy closes into both chain_spot and spot so A–G
 ## parity stays on the old fill numbers. Production accounting uses spot only.

@@ -12,8 +12,8 @@ from typing import Iterator, List, Optional, Type, Union
 
 from trade.backtester_.event_driven.enums import (
     CloseReason,
-    Direction,
     ErrorPolicy,
+    FillDirection,
     PositionEffect,
 )
 from trade.backtester_.event_driven.actors.base import BrokerBase, RunContext
@@ -104,7 +104,7 @@ class FillBroker(BrokerBase):
                 datetime=ctx.today,
                 strategy_key=str(key),
                 ticker=order.ticker,
-                direction=Direction.BUY,
+                direction=FillDirection.BUY,
                 quantity=quantity,
                 price=float(price),
                 commission=float(commission),
@@ -112,6 +112,7 @@ class FillBroker(BrokerBase):
                 signal_id=order.signal_id,
                 multiplier=order.multiplier,
                 bar_index=int(fill_i),
+                trade_id=order.trade_id,
             )
             return
 
@@ -128,7 +129,7 @@ class FillBroker(BrokerBase):
             datetime=ctx.today,
             strategy_key=str(key),
             ticker=order.ticker,
-            direction=Direction.SELL,
+            direction=FillDirection.SELL,
             quantity=float(pos.units),
             price=price,
             commission=float(commission),
@@ -136,5 +137,6 @@ class FillBroker(BrokerBase):
             signal_id=order.signal_id,
             multiplier=order.multiplier,
             bar_index=int(pos.last_index),
+            trade_id=order.trade_id,
             close_reason=order.close_reason or CloseReason.SIGNAL,
         )

@@ -1,3 +1,11 @@
+"""EventDriven type surface.
+
+Shared trading vocabulary (``SignalID``, ``TradeID``, ``PositionEffect``,
+``FillDirection``, ``EventTypes``, ``SignalTypes``) is owned by
+``trade.backtester_.event_driven`` and re-exported here so existing
+``from EventDriven.types import …`` call sites keep working.
+"""
+
 from datetime import date
 from enum import Enum
 import pandas as pd
@@ -5,7 +13,14 @@ import numpy as np
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 from typing_extensions import TypedDict
-from EventDriven.helpers import parse_signal_id, generate_signal_id, parse_position_id
+
+## Explicit ``as`` form marks these as re-exports for ruff (F401).
+from trade.backtester_.event_driven.enums import EventTypes as EventTypes
+from trade.backtester_.event_driven.enums import FillDirection as FillDirection
+from trade.backtester_.event_driven.enums import PositionEffect as PositionEffect
+from trade.backtester_.event_driven.enums import SignalTypes as SignalTypes
+from trade.backtester_.event_driven.ids import SignalID as SignalID
+from trade.backtester_.event_driven.ids import TradeID as TradeID
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger("EventDriven.types")
@@ -38,68 +53,6 @@ class Scores(TypedDict):
     pct_spread_score: Optional[float]
     oi_score: Optional[float]
     theta_burden_score: Optional[float]
-
-
-class SignalID(str):
-    """Unique identifier for a trading signal.
-
-    Format:
-        {TICKER}{YYYYMMDD}{SIGNAL_TYPE}(::_{STRATEGY_SLUG}) (optional strategy slug prefix)
-    """
-
-    __slots__ = ("ticker", "date", "direction", "strategy_slug")
-
-    def __new__(cls, signal_id: str) -> "SignalID":
-        return super().__new__(cls, signal_id)
-
-    def __init__(self, signal_id: str) -> None:
-        if "::" in signal_id:
-            strategy_slug, signal_id = signal_id.split("::", 1)  # Remove strategy slug if present
-            self.strategy_slug = strategy_slug
-        else:
-            self.strategy_slug = None
-        parsed = parse_signal_id(signal_id)
-        self.ticker = parsed["ticker"]
-        self.date = parsed["date"]
-        self.direction = parsed["direction"]
-
-    def parse(self) -> Dict[str, Any]:
-        return parse_signal_id(self)
-
-    @staticmethod
-    def generate(underlier: str, date: pd.Timestamp, signal_type: str, strategy_slug: str = None) -> "SignalID":
-        signal_id = generate_signal_id(underlier, date, signal_type)
-        if strategy_slug:
-            signal_id = strategy_slug + "::" + signal_id
-        return SignalID(signal_id)
-
-    def __repr__(self) -> str:
-        return f"SignalID({str(self)})"
-
-    def __str__(self):
-        return super().__str__()
-
-
-class TradeID(str):
-    """Unique identifier for a trade execution.
-
-    Format:
-        &L:{LONG_LEG_1}&L:{LONG_LEG_2}...&S:{SHORT_LEG_1}&S:{SHORT_LEG_2}...
-    """
-
-    __slots__ = ("meta", "legs")
-
-    def __new__(cls, trade_id: str) -> "TradeID":
-        return super().__new__(cls, trade_id)
-
-    def __init__(self, trade_id: str) -> None:
-        self.meta, self.legs = parse_position_id(trade_id)
-
-    def __repr__(self) -> str:
-        return f"TradeID({str(self)})"
-
-    def __str__(self):
-        return super().__str__()
 
 
 class OrderDataDict(TypedDict):
@@ -143,42 +96,12 @@ class ResultsEnum(Enum):
     POSITION_SIZE_ZERO = "POSITION_SIZE_ZERO"
 
 
-class EventTypes(Enum):
-    SIGNAL = "SIGNAL"
-    ORDER = "ORDER"
-    FILL = "FILL"
-    MARKET = "MARKET"
-    EXERCISE = "EXERCISE"
-    ROLL = "ROLL"
-    ADJUST = "ADJUST"
-    CLOSE = "CLOSE"
-    OPEN = "OPEN"
-    HOLD = "HOLD"
-
-
 class OrderStatus(Enum):
     FILLED = "FILLED"
     CANCELLED = "CANCELLED"
     EXPIRED = "EXPIRED"
     FAILED = "FAILED"
     CONFIRMED = "CONFIRMED"
-
-
-class PositionEffect(Enum):
-    OPEN = "OPEN"
-    CLOSE = "CLOSE"
-
-
-class SignalTypes(Enum):
-    LONG = "LONG"
-    SHORT = "SHORT"
-    CLOSE = "CLOSE"
-
-
-class FillDirection(Enum):
-    BUY = "BUY"
-    SELL = "SELL"
-    EXERCISE = "EXERCISE"
 
 
 class AggregationLevel(Enum):

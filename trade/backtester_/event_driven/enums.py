@@ -1,13 +1,17 @@
-"""Enums for the event-driven stock path.
+"""Enums for the event-driven package (stock and options share the same lingo).
 
-``PositionEffect`` is owned here for this package; old ``EventDriven.types``
-keeps its copy until an optional re-export is wired later.
+Canonical home for ``PositionEffect``, ``FillDirection``, ``EventTypes``, and
+``SignalTypes``. EventDriven re-exports these for backward compatibility.
+Engine-only enums (``Stage``, cash/close reasons, policies) stay here too and
+are not mirrored into EventDriven.
 
 Core Enums:
     CashReason: Why a cash ledger row was written.
     CloseReason: Why a trade closed (simulator string values).
-    Direction: Buy or sell for cash-flow sign.
+    FillDirection: Buy, sell, or exercise for fills and cash-flow sign.
     PositionEffect: Open or close intent on a signal or order.
+    EventTypes: Kind tag for event records (not day-loop ``Stage``).
+    SignalTypes: Long / short / close signal vocabulary.
     Stage: Day-loop stages for actors.
     EquityPriceSeries: Close family for fills and marks (Step 4A).
     ErrorPolicy / MissingMarkPolicy: Hardening policies (Step 4).
@@ -35,17 +39,50 @@ class CloseReason(str, Enum):
     WIPEOUT = "wipeout"
 
 
-class Direction(str, Enum):
-    """Order and fill direction for long-only Step 1 paths."""
+class FillDirection(Enum):
+    """Fill and order side for stock and options (shared with EventDriven).
 
-    BUY = "buy"
-    SELL = "sell"
+    Values are uppercase strings so legacy EventDriven comparisons against
+    ``FillDirection.SELL.value`` keep working after the re-export.
+    """
+
+    BUY = "BUY"
+    SELL = "SELL"
+    EXERCISE = "EXERCISE"
 
 
 class PositionEffect(Enum):
     """Whether a signal or order opens or closes a position."""
 
     OPEN = "OPEN"
+    CLOSE = "CLOSE"
+
+
+class EventTypes(Enum):
+    """Kind of trading event record.
+
+    Distinct from ``Stage`` (day-loop phases). Dispatch today still uses
+    ``isinstance`` on concrete event classes; this enum is the shared vocabulary
+    and ClassVar tag on those classes.
+    """
+
+    SIGNAL = "SIGNAL"
+    ORDER = "ORDER"
+    FILL = "FILL"
+    MARKET = "MARKET"
+    EXERCISE = "EXERCISE"
+    ROLL = "ROLL"
+    ADJUST = "ADJUST"
+    CLOSE = "CLOSE"
+    OPEN = "OPEN"
+    HOLD = "HOLD"
+
+
+class SignalTypes(Enum):
+    """Signal direction vocabulary shared with EventDriven."""
+
+    LONG = "LONG"
+    SHORT = "SHORT"
     CLOSE = "CLOSE"
 
 

@@ -8,7 +8,7 @@ Core Classes:
     SharedCash: Single cash ledger over one simulator Account.
 
 Core Dataclasses:
-    CashEntry: One cash-ledger row (design map name: CashLedger entry).
+    CashEntry: Re-exported from ``dataclasses.cash``.
 
 Core Functions:
     cash_flow: Signed cash change for a fill.
@@ -16,22 +16,21 @@ Core Functions:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import List, Optional
 
 import pandas as pd
 
-from trade.backtester_.event_driven.enums import CashReason, Direction
+from trade.backtester_.event_driven.dataclasses.cash import CashEntry
+from trade.backtester_.event_driven.enums import CashReason, FillDirection
 from trade.backtester_.simulator.broker.account import Account
 from trade.backtester_.simulator.core import BuyingPowerPolicy, PendingOrder
 from trade.helpers.Logging import setup_logger
-from trade.helpers.helper_types import FrozenTypeValidationMixin
 
 logger = setup_logger(__name__)
 
 
 def cash_flow(
-    direction: Direction,
+    direction: FillDirection,
     quantity: float,
     price: float,
     contract_size: float = 1.0,
@@ -42,7 +41,7 @@ def cash_flow(
     place direction sign and contract size are applied to cash maths.
 
     Args:
-        direction: Buy or sell.
+        direction: Buy or sell (``FillDirection``).
         quantity: Absolute units filled (always positive).
         price: Fill price per unit.
         contract_size: Multiplier on notional (stocks default to 1).
@@ -50,29 +49,8 @@ def cash_flow(
     Returns:
         Signed dollars to add to the cash ledger (negative for buys).
     """
-    sign = -1.0 if direction is Direction.BUY else 1.0
+    sign = -1.0 if direction is FillDirection.BUY else 1.0
     return sign * float(quantity) * float(price) * float(contract_size)
-
-
-@dataclass(frozen=True)
-class CashEntry(FrozenTypeValidationMixin):
-    """One row in the cash ledger (CLASS_DESIGN ``CashLedger`` entry).
-
-    Every debit or credit through ``SharedCash`` appends one of these so you
-    can audit why cash moved (fill buy/sell now; commission, dividend, and
-    other reasons later) without reading the live Account balance alone.
-
-    Attributes:
-        date: When the cash moved.
-        amount: Signed dollars (negative = outflow).
-        reason: Why the row was written.
-        strategy_key: Strategy that caused the movement.
-    """
-
-    date: pd.Timestamp
-    amount: float
-    reason: CashReason
-    strategy_key: str
 
 
 class SharedCash:

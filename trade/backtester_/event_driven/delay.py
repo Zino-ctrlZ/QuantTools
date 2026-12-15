@@ -7,7 +7,7 @@ never enter this bag.
 Comment density: orchestration
 
 Core Classes:
-    PendingSignal: One open/close waiting for its fill bar.
+    PendingSignal: Re-exported from ``dataclasses.delay``.
     SignalDelayBag: Schedule and release delayed signals by fill date.
 
 Processing Flow:
@@ -22,42 +22,14 @@ Risk/Assumptions:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Dict, List
 
 import pandas as pd
 
-from trade.backtester_.event_driven.enums import PositionEffect
-from trade.backtester_.event_driven.ids import StrategyKey
+from trade.backtester_.event_driven.dataclasses.delay import PendingSignal
 from trade.helpers.Logging import setup_logger
-from trade.helpers.helper_types import FrozenTypeValidationMixin
 
 logger = setup_logger(__name__)
-
-
-@dataclass(frozen=True)
-class PendingSignal(FrozenTypeValidationMixin):
-    """One delayed open/close waiting for its fill bar.
-
-    Attributes:
-        due: Fill date on the strategy calendar.
-        key: Strategy key.
-        ticker: Symbol.
-        pos_effect: Open or close.
-        side: +1 / -1.
-        signal_id: Signal id for opens.
-        multiplier: Size multiplier.
-        signal_bar_index: Bar index on the signal date (audit / logging).
-    """
-
-    due: pd.Timestamp
-    key: StrategyKey
-    ticker: str
-    pos_effect: PositionEffect
-    side: int
-    signal_id: object
-    multiplier: float
-    signal_bar_index: int
 
 
 class SignalDelayBag:

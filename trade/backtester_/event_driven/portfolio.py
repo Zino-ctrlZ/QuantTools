@@ -9,20 +9,21 @@ Core Classes:
     PortfolioInvariantError: Raised when a book rule fails.
 
 Core Dataclasses:
-    Position: One open lot for a strategy key.
+    Position: Re-exported from ``dataclasses.portfolio``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
 
 import pandas as pd
 
 from trade.backtester_.event_driven.cash import SharedCash, cash_flow
-from trade.backtester_.event_driven.enums import CashReason, CloseReason, Direction
-from trade.backtester_.event_driven.ids import SignalID, StrategyKey
+from trade.backtester_.event_driven.dataclasses.portfolio import Position
+from trade.backtester_.event_driven.enums import CashReason, CloseReason, FillDirection
+from trade.backtester_.event_driven.ids import StrategyKey
 from trade.backtester_.simulator.core import (
     MarkPoint,
     PortfolioContext,
@@ -30,59 +31,15 @@ from trade.backtester_.simulator.core import (
     extremes_from_mark_path,
 )
 from trade.helpers.Logging import setup_logger
-from trade.helpers.helper_types import DataclassAssignmentValidationMixin
 
 if TYPE_CHECKING:
-    from trade.backtester_.event_driven.events import FillEvent
+    from trade.backtester_.event_driven.dataclasses.events import FillEvent
 
 logger = setup_logger(__name__)
 
 
 class PortfolioInvariantError(Exception):
     """Raised when a portfolio book rule fails."""
-
-
-@dataclass
-class Position(DataclassAssignmentValidationMixin):
-    """One open lot for a strategy key (one lot is enough until rolls exist).
-
-    Attributes:
-        strategy_key: Portfolio child id.
-        ticker: Traded symbol.
-        units: Positive unit count.
-        entry_price: Fill price at open.
-        entry_date: Fill date at open.
-        signal_id: Signal that opened the lot.
-        multiplier: Signal leverage multiplier.
-        last_price: Latest mark price.
-        entry_index: Strategy bar index at open.
-        last_index: Strategy bar index of the latest mark.
-        return_path: Daily unlevered mark path.
-        side: +1 long (Step 1 is long-only).
-    """
-
-    strategy_key: str
-    ticker: str
-    units: float
-    entry_price: float
-    entry_date: pd.Timestamp
-    signal_id: Optional[SignalID]
-    multiplier: float
-    last_price: float
-    entry_index: int
-    last_index: int
-    return_path: List[MarkPoint] = field(default_factory=list)
-    side: int = 1
-
-    @property
-    def market_value(self) -> float:
-        """Signed market value at the last mark."""
-        return float(self.side) * float(self.units) * float(self.last_price)
-
-    @property
-    def unrealized_pnl(self) -> float:
-        """Unrealized dollar PnL at the last mark (price only)."""
-        return float(self.side) * float(self.units) * (float(self.last_price) - float(self.entry_price))
 
 
 class TradeLedger:
@@ -274,7 +231,7 @@ class Portfolio:
         Raises:
             PortfolioInvariantError: On oversell, duplicate open, or non-positive units.
         """
-        if fill.direction is Direction.BUY:
+        if fill.direction is FillDirection.BUY:
             self._apply_open(fill, entry_info=entry_info or {})
         else:
             self._apply_close(fill)
@@ -304,7 +261,7 @@ class Portfolio:
                 datetime=ts,
                 strategy_key=str(key),
                 ticker=pos.ticker,
-                direction=Direction.SELL,
+                direction=FillDirection.SELL,
                 quantity=pos.units,
                 price=pos.last_price,
                 commission=0.0,
@@ -312,6 +269,7 @@ class Portfolio:
                 signal_id=pos.signal_id,
                 multiplier=pos.multiplier,
                 bar_index=pos.last_index,
+                trade_id=pos.trade_id,
                 close_reason=reason,
             )
             self._apply_close(fill, exit_info=exit_info_by_key.get(key, {}))
@@ -343,7 +301,7 @@ class Portfolio:
             raise PortfolioInvariantError(f"already open: {key}")
         if fill.quantity <= 0:
             raise PortfolioInvariantError("open quantity must be positive")
-        flow = cash_flow(Direction.BUY, fill.quantity, fill.price)
+        flow = cash_flow(FillDirection.BUY, fill.quantity, fill.price)
         self._cash.apply_cash_flow(
             flow, date=fill.datetime, reason=CashReason.FILL_BUY, strategy_key=str(key)
         )
@@ -360,6 +318,7 @@ class Portfolio:
             last_price=float(fill.price),
             entry_index=int(fill.bar_index),
             last_index=int(fill.bar_index),
+            trade_id=fill.trade_id,
             return_path=[MarkPoint(date=fill.datetime, index=int(fill.bar_index), cum_return_pct=0.0)],
             side=1,
         )
@@ -395,7 +354,7 @@ class Portfolio:
         if fill.quantity <= 0:
             raise PortfolioInvariantError("close quantity must be positive")
         ## Always close the full lot on this path.
-        flow = cash_flow(Direction.SELL, pos.units, fill.price)
+        flow = cash_flow(FillDirection.SELL, pos.units, fill.price)
         self._cash.apply_cash_flow(
             flow, date=fill.datetime, reason=CashReason.FILL_SELL, strategy_key=str(key)
         )

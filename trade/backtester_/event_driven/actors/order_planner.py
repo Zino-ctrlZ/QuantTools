@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from typing import Iterator, List, Optional, Type
 
-from trade.backtester_.event_driven.enums import Direction, PositionEffect
+from trade.backtester_.event_driven.enums import FillDirection, PositionEffect
 from trade.backtester_.event_driven.actors.base import OrderPlannerBase, RunContext
 from trade.backtester_.event_driven.cash import SharedCash
 from trade.backtester_.event_driven.events import Event, OrderEvent, SignalEvent
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.portfolio import Portfolio
-from trade.backtester_.event_driven.ids import StrategyKey
+from trade.backtester_.event_driven.ids import StrategyKey, TradeID
 from trade.backtester_.simulator.core import PendingOrder
 from trade.helpers.Logging import setup_logger
 
@@ -92,7 +92,7 @@ class OrderPlanner(OrderPlannerBase):
                 datetime=ctx.today,
                 strategy_key=str(key),
                 ticker=signal.ticker,
-                direction=Direction.BUY,
+                direction=FillDirection.BUY,
                 quantity=0.0,
                 notional=float(notional),
                 pos_effect=PositionEffect.OPEN,
@@ -100,11 +100,13 @@ class OrderPlanner(OrderPlannerBase):
                 signal_id=signal.signal_id,
                 multiplier=signal.multiplier,
                 bar_index=signal.bar_index,
+                trade_id=TradeID.for_equity(signal.ticker),
             )
             return
 
         ## Close: full exit; quantity filled by broker from the live position.
-        if key not in self._portfolio.positions:
+        pos = self._portfolio.positions.get(key)
+        if pos is None:
             return
         yield OrderEvent(
             event_id=ctx.alloc_id(),
@@ -112,7 +114,7 @@ class OrderPlanner(OrderPlannerBase):
             datetime=ctx.today,
             strategy_key=str(key),
             ticker=signal.ticker,
-            direction=Direction.SELL,
+            direction=FillDirection.SELL,
             quantity=0.0,
             notional=0.0,
             pos_effect=PositionEffect.CLOSE,
@@ -120,4 +122,5 @@ class OrderPlanner(OrderPlannerBase):
             signal_id=signal.signal_id,
             multiplier=signal.multiplier,
             bar_index=signal.bar_index,
+            trade_id=pos.trade_id,
         )

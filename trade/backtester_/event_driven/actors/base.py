@@ -6,7 +6,7 @@ future live worker).
 
 Core Classes:
     Actor: Abstract worker that handles stages and events.
-    RunContext: Per-day handle (today, scheduler, id counter).
+    RunContext: Re-exported from ``dataclasses.context``.
     PortfolioManagerBase: Steward role (fills, revalue, books).
     SignalSourceBase: Signal producer role.
     OrderPlannerBase: Signal → order role.
@@ -16,35 +16,11 @@ Core Classes:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from typing import Iterator, List, Optional, Type
 
-import pandas as pd
-
+from trade.backtester_.event_driven.dataclasses.context import RunContext
+from trade.backtester_.event_driven.dataclasses.events import Event
 from trade.backtester_.event_driven.enums import Stage
-from trade.backtester_.event_driven.events import Event
-from trade.backtester_.event_driven.scheduler import EventScheduler
-
-
-@dataclass
-class RunContext:
-    """Mutable per-run handle passed to actors.
-
-    Attributes:
-        today: Current trading day (updated by the engine).
-        scheduler: Shared event heap.
-        next_event_id: Monotonic id allocator for this run.
-    """
-
-    today: pd.Timestamp
-    scheduler: EventScheduler
-    next_event_id: int = 0
-
-    def alloc_id(self) -> int:
-        """Allocate the next event id for this run."""
-        event_id = self.next_event_id
-        self.next_event_id += 1
-        return event_id
 
 
 class Actor(ABC):

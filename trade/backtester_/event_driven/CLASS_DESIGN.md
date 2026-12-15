@@ -102,9 +102,10 @@ The `BacktestMarketData` owns accounting closes and split factors for fills, mar
 
 | Class / type | Role |
 |---|---|
-| `SignalID`, `StrategyKey` | Owned in `ids.py` (Step 1 moved what the skeleton uses) |
-| `PositionEffect` | Owned in `enums.py` |
-| `TradeID`, `SignalTypes`, `EventTypes`, … | Arrive when a step needs them. Optional later: old package re-exports |
+| `SignalID`, `StrategyKey`, `TradeID` (`EQ:` equity legs) | Owned in `ids.py` |
+| `PositionEffect`, `FillDirection`, `EventTypes`, `SignalTypes` | Owned in `enums.py` |
+| Event / Position / CashEntry / PendingSignal / RunContext / PipelineSpec / EventDrivenResult / CorporateEvent | Owned in `dataclasses/` (config stays in `config/`) |
+| EventDriven re-export | `EventDriven.types` imports the id/enum vocabulary (no second body) |
 
 ### Actors (workers)
 

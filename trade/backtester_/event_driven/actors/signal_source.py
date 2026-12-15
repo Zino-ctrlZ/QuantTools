@@ -26,7 +26,7 @@ import pandas as pd
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_.event_driven.actors.base import RunContext, SignalSourceBase
 from trade.backtester_.event_driven.delay import PendingSignal, SignalDelayBag
-from trade.backtester_.event_driven.enums import PositionEffect, Stage
+from trade.backtester_.event_driven.enums import Stage
 from trade.backtester_.event_driven.events import Event
 from trade.backtester_.event_driven.ids import SignalID, StrategyKey
 from trade.backtester_.event_driven.market_data import MarketData
@@ -178,7 +178,9 @@ class BookSignalSource(SignalSourceBase):
             decision = self._pick(open_decision, close_decision)
             if decision is None:
                 continue
-            pos_effect = PositionEffect(decision.pos_effect.value)
+            if decision.pos_effect is None:
+                continue
+            pos_effect = decision.pos_effect
             tn = int(strategy.tplusn) if strategy.tplusn is not None else 0
             if tn <= 0:
                 immediate.append(

@@ -1,4 +1,4 @@
-"""Corporate event records and sources.
+"""Corporate event sources.
 
 Comment density: domain policy
 
@@ -7,7 +7,7 @@ turn events into portfolio adjustments are deferred; only the empty default
 source ships now.
 
 Core Classes:
-    CorporateEvent: Dated underlier event (shape only until subtypes land).
+    CorporateEvent: Re-exported from ``dataclasses.corporate``.
     CorporateEventSource: Abstract date lookup.
     NoCorporateEvents: Always returns an empty tuple.
 """
@@ -15,45 +15,17 @@ Core Classes:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from typing import Sequence, Tuple
 
 import pandas as pd
 
+from trade.backtester_.event_driven.dataclasses.corporate import CorporateEvent
 from trade.helpers.Logging import setup_logger
 from trade.helpers.helper import to_datetime
 
 logger = setup_logger(__name__)
 
-
-@dataclass(frozen=True, slots=True)
-class CorporateEvent:
-    """Minimal corporate-event record keyed by underlier and ex-date.
-
-    Concrete split / dividend / merger subtypes arrive when comprehensive
-    corporate wiring returns. This base is enough for the empty source seam.
-
-    Attributes:
-        symbol: Underlier ticker.
-        ex_date: Session the event applies (entitlement morning).
-    """
-
-    symbol: str
-    ex_date: pd.Timestamp
-
-    def __post_init__(self) -> None:
-        """Normalize symbol and ex-date.
-
-        Raises:
-            ValueError: When ``symbol`` is empty.
-        """
-        symbol = str(self.symbol).strip().upper()
-        if not symbol:
-            raise ValueError("CorporateEvent.symbol must be non-empty")
-        object.__setattr__(self, "symbol", symbol)
-        object.__setattr__(
-            self, "ex_date", pd.Timestamp(to_datetime(self.ex_date)).normalize()
-        )
+__all__ = ["CorporateEvent", "CorporateEventSource", "NoCorporateEvents"]
 
 
 class CorporateEventSource(ABC):

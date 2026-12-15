@@ -19,9 +19,9 @@ from trade.backtester_.event_driven import (
 )
 from trade.backtester_.event_driven.actors.base import Actor, RunContext
 from trade.backtester_.event_driven.cash import build_shared_cash
-from trade.backtester_.event_driven.enums import Direction
+from trade.backtester_.event_driven.enums import FillDirection
 from trade.backtester_.event_driven.events import Event, FillEvent, SignalEvent
-from trade.backtester_.event_driven.ids import StrategyKey
+from trade.backtester_.event_driven.ids import StrategyKey, TradeID
 from trade.backtester_.event_driven.portfolio import Portfolio, TradeLedger
 from trade.tests.event_driven.cases import case_a, case_f
 from trade.tests.event_driven.cross_check import assert_close_results
@@ -172,7 +172,7 @@ def test_invariant_loop_500_random_sequences() -> None:
                     datetime=ts,
                     strategy_key=str(key),
                     ticker="AAA",
-                    direction=Direction.SELL,
+                    direction=FillDirection.SELL,
                     quantity=float(pos.units),
                     price=price,
                     commission=0.5,
@@ -180,6 +180,7 @@ def test_invariant_loop_500_random_sequences() -> None:
                     signal_id=None,
                     multiplier=1.0,
                     bar_index=idx,
+                    trade_id=pos.trade_id,
                 )
                 event_id += 1
                 portfolio.apply_fill(fill)
@@ -191,7 +192,7 @@ def test_invariant_loop_500_random_sequences() -> None:
                 datetime=ts,
                 strategy_key=str(key),
                 ticker="AAA",
-                direction=Direction.BUY,
+                direction=FillDirection.BUY,
                 quantity=qty,
                 price=price,
                 commission=0.5,
@@ -199,6 +200,7 @@ def test_invariant_loop_500_random_sequences() -> None:
                 signal_id=None,
                 multiplier=1.0,
                 bar_index=idx,
+                trade_id=TradeID.for_equity("AAA"),
             )
             event_id += 1
             portfolio.apply_fill(fill)

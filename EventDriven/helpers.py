@@ -1,6 +1,6 @@
 import pandas as pd
 from typing import Tuple
-from trade.helpers.helper import parse_option_tick
+
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger("EventDriven.helpers")
@@ -76,11 +76,23 @@ def parse_signal_id(id):
 
 
 def parse_position_id(positionID: str) -> Tuple[dict, list]:
-    position_str = positionID
-    position_list = position_str.split("&")
-    position_list = [x.split(":") for x in position_list if x]
-    position_list_parsed = [(x[0], parse_option_tick(x[1])) for x in position_list]
-    position_dict = dict(L=[], S=[])
-    for x in position_list_parsed:
-        position_dict[x[0]].append(x[1])
-    return position_dict, position_list
+    """Parse a TradeID string into meta legs and raw ``[side, token]`` pairs.
+
+    Option legs use ``parse_option_tick``. Equity legs use ``EQ:{TICKER}``
+    after the side prefix (example ``&L:EQ:AAPL``). Implementation lives in
+    ``trade.backtester_.event_driven.ids``; this wrapper keeps the historical
+    legs shape (list of two-item lists) for EventDriven callers.
+
+    Args:
+        positionID: Full trade id string.
+
+    Returns:
+        ``meta`` with ``L`` / ``S`` lists of leg dicts, and ``legs`` as
+        ``[[side, rest], ...]`` (``rest`` is opttick or ``EQ:TICKER``).
+    """
+    ## Lazy import avoids a cycle: event_driven.ids imports generate/parse_signal_id
+    ## from this module at import time.
+    from trade.backtester_.event_driven.ids import parse_trade_id_parts
+
+    meta, legs = parse_trade_id_parts(positionID)
+    return meta, [[side, rest] for side, rest in legs]

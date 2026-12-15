@@ -22,7 +22,6 @@ from typing import Dict, Iterator, List, Optional, Union
 import numpy as np
 import pandas as pd
 
-from EventDriven.types import PositionEffect as SimPositionEffect
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_.event_driven.actors.base import RunContext
 from trade.backtester_.event_driven.cash import SharedCash
@@ -126,7 +125,7 @@ class BookRouting(SignalRouting):
             proposed = TradeDecision(
                 ok=True,
                 side=int(pos.side),
-                pos_effect=SimPositionEffect.CLOSE,
+                pos_effect=PositionEffect.CLOSE,
                 signal_id=str(pos.signal_id) if pos.signal_id is not None else "N/A",
             )
             out = self._book.should_close(key, proposed, self._portfolio.context(ctx.today))
@@ -136,7 +135,7 @@ class BookRouting(SignalRouting):
                 ctx.today,
                 key,
                 out,
-                SimPositionEffect.CLOSE,
+                PositionEffect.CLOSE,
             )
             if isinstance(verdict, Veto):
                 self._skip_by_book(ctx.today, key, verdict.reason)
@@ -175,7 +174,7 @@ class BookRouting(SignalRouting):
             decision = TradeDecision(
                 ok=True,
                 side=item.side,
-                pos_effect=SimPositionEffect.OPEN,
+                pos_effect=PositionEffect.OPEN,
                 signal_id=str(item.signal_id) if item.signal_id is not None else None,
                 multiplier=item.multiplier,
             )
@@ -219,7 +218,7 @@ class BookRouting(SignalRouting):
                 ctx.today,
                 key,
                 out,
-                SimPositionEffect.OPEN,
+                PositionEffect.OPEN,
             )
             if isinstance(verdict, Veto):
                 self._skip_by_book(ctx.today, key, verdict.reason)

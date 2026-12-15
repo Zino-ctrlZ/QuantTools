@@ -1,7 +1,7 @@
 # `event_driven` — Redesign Plan
 
 > **Living document.** Update the progress tracker (§1.11), the decision list (§1.12) and the changelog (Part 2, §M) in the same change as the code they describe.
-> Last updated: 2026-12-14 (revision 12) · Status: stock foundation in progress. Step 4A done; D10 revised to spot default. Step 5 stock corporate deferred. Steps 7–9 specify the planned options build.
+> Last updated: 2026-12-14 (revision 13) · Status: stock foundation in progress. Pre-7 type merge done (D1 re-export live). Step 4A done; D10 spot default. Step 5 stock corporate deferred. Steps 7–9 specify the planned options build.
 >
 > Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md). Step-by-step build checklist: [`audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md`](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md).
 >
@@ -41,7 +41,7 @@ What neither has today that we add: stocks and options in one event-driven engin
 | Shared classes use **base classes** (not Protocols), as EventDriven does. | Confirmed |
 | **Keep EventDriven's language** wherever it fits (names of events, actions, ledger and so on). | Confirmed |
 | `SystematicMultiAsset` is the **only source of signals**. Other strategy types are converted into one. | Confirmed |
-| Shared types live in **this package**; optional later re-export from `EventDriven.types`. | Settled 2026-12-06 (D1) |
+| Shared types live in **this package**; `EventDriven.types` re-exports them. | Settled 2026-12-06 (D1); re-export wired 2026-12-14 |
 | Typing is enforced with **ruff** and runtime validation mixins; no mypy. | Settled 2026-12-06 (D12) |
 | This is **not** a `Simulator` replacement. | Settled 2026-12-06 |
 | Timeseries: `BacktestMarketData` owns accounting closes for a run. Default **`spot`** (continuous across ordinary splits with current auto-adjusted closes). **`chain_spot` raises** until stock corporate events exist. Signals keep strategy bars via `load_strategy_bars`. Series locked only during the run (`begin_run`/`end_run`). | Revised 2026-12-14 |
@@ -247,7 +247,7 @@ The [audit checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/f
 
 | ID | Decision |
 |---|---|
-| D1 | Shared types live in this package. Optional later: `EventDriven.types` re-exports them for old imports. |
+| D1 | Shared types live in this package. `EventDriven.types` re-exports them for old imports (wired Pre-7). |
 | D12 | No mypy. Use **ruff** plus runtime validation mixins (`typeguard`). |
 | D11 | Step 9 closes options on unsupported contract events at the last valid dated mark. |
 | D17 | Review CLOSE, ADJUST and actionable rolls are due at the next valid engine session's close. The engine owns finalization separately. |
@@ -379,7 +379,8 @@ trade/backtester_/event_driven/
 ├── PLAN.md
 ├── __init__.py              ← public surface: EventDrivenBacktest, EngineConfig, as_book
 ├── ids.py                   ← NewType ids
-├── enums.py                 ← Stage, Direction, SkipReason, PriceBasis, ProductKind, ...
+├── dataclasses/             ← Event*, Position, CashEntry, PendingSignal, RunContext, PipelineSpec, …
+├── enums.py                 ← Stage, FillDirection, PositionEffect, EventTypes, SignalTypes, ...
 ├── events.py                ← Event base and concrete events
 ├── scheduler.py             ← EventScheduler
 ├── engine.py                ← EventDrivenBacktest: wires everything, runs the stages
@@ -539,7 +540,7 @@ The [Steps 7–9 checklist](../../../audits/2026-12-04/event-driven-build-2026-1
 | `RiskManager.get_order()`, `LimitsAndSizingCog`, `LegacyPortfolioShim` | Legacy aggregate and older bridge design | Bypassed by Step 8. `OptionProduct` sizes; `PortfolioManager` persists limits; `PositionReviewer` applies them. |
 | `RMAction` and `OrderRequest` | `EventDriven` | Translate at review and picker adapter boundaries. `NewPositionState` and `LiquidityPolicy` are outside the first options slice. |
 | Event names (`MarketEvent`, `SignalEvent`, `OrderEvent`, `FillEvent`, `RollEvent`, `ExerciseEvent`) | `EventDriven.event` | Recreate as typed classes with the same names and meaning; the old classes stay untouched |
-| `SignalID`, `TradeID`, `PositionEffect`, `SignalTypes` | this package | **Own them here** (D1). Step 1 moved `SignalID`, `PositionEffect`, and `StrategyKey` into `ids` / `enums`. Optional later: re-export from `EventDriven.types` for old imports |
+| `SignalID`, `TradeID`, `PositionEffect`, `FillDirection`, `EventTypes`, `SignalTypes` | this package | **Own them here** (D1). `EventDriven.types` re-exports for old imports. Stock `TradeID` uses `&L:EQ:{TICKER}` / `&S:EQ:{TICKER}` |
 | Dividend schedules, split factors | `trade.datamanager`, `trade.helpers.helper` | Wrap in `DataManagerCorporateEvents` |
 | Old `EventScheduler` and per-date queues, `new_portfolio`, old `Trade` | `EventDriven` | Not used |
 
@@ -597,3 +598,4 @@ The [Steps 7–9 checklist](../../../audits/2026-12-04/event-driven-build-2026-1
 | 2026-12-11 | Revision 10: `BacktestMarketData` owns all timeseries for a run and loads on demand (fill, mark, corporate and rate lookups). The book keeps signal data on adjusted prices. The portfolio uses raw prices and converts to adjusted at `StrategySync`. Step 4A added before Step 5. D10 reopened until the loader review. No start-of-run cross-check between the book and BacktestMarketData. BacktestMarketData sits on `MarketTimeseries` from the data manager, not on `retrieve_timeseries`. |
 | 2026-12-13 | Revision 11: Step 4A Option A shipped. Fills/marks read `BacktestMarketData` (`chain_spot` default, switchable to `spot`). `load_strategy_bars` for calendar/bar index/signals only. No StrategySync conversion. `EquityPriceSeries` frozen on config; run-scoped lock on `BacktestMarketData`. D10 closed. |
 | 2026-12-14 | Revision 12: D10 revised after AAPL check — default `spot`; `chain_spot` raises until stock corporate events. Step 5 stock corporate deferred; option special-div/split remain on the options timeline. |
+| 2026-12-14 | Revision 13 (Pre-7): Canonical shared types in this package (`FillDirection` replaces local `Direction`; `TradeID` + `EQ:` equity legs; `EventTypes` / `SignalTypes`). `EventDriven.types` re-exports. Stock fills/positions store `trade_id`. |

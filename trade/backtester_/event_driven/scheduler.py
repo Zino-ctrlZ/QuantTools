@@ -18,7 +18,7 @@ from typing import List, NamedTuple, Optional
 
 import pandas as pd
 
-from trade.backtester_.event_driven.events import Event, validate_event
+from trade.backtester_.event_driven.dataclasses.events import Event, validate_event
 from trade.helpers.Logging import setup_logger
 
 logger = setup_logger(__name__)
