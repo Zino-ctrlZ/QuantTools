@@ -21,7 +21,7 @@ from trade.tests.event_driven.cases import (
     merge_sim_kwargs,
 )
 from trade.tests.event_driven.cross_check import assert_close_results
-from trade.tests.event_driven.fixtures import ScriptedStrategy, make_dataset
+from trade.tests.event_driven.fixtures import SCRIPT_ACCOUNTING_FACTORY, ScriptedStrategy, make_dataset
 
 
 def _engine_config(bundle: CaseBundle, variant: Optional[str] = None) -> EngineConfig:
@@ -78,7 +78,11 @@ def _run_ed(bundle: CaseBundle, *, variant: Optional[str] = None):
         Event-driven ``SimulationResult``.
     """
     strategies = _fresh_list(bundle)
-    return EventDrivenBacktest(strategies, _engine_config(bundle, variant)).run()
+    return EventDrivenBacktest(
+        strategies,
+        _engine_config(bundle, variant),
+        market_data_factory=SCRIPT_ACCOUNTING_FACTORY,
+    ).run()
 
 
 def _run_sim(bundle: CaseBundle, *, variant: Optional[str] = None):
@@ -142,7 +146,9 @@ def test_short_signal_skipped() -> None:
         )
     ]
     config = EngineConfig(initial_cash=10_000.0, trade_size=1_000.0)
-    result = EventDrivenBacktest(strategies, config).run()
+    result = EventDrivenBacktest(
+        strategies, config, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
     assert result.num_trades == 0
     assert not result.skipped.empty
     assert result.skipped["reason"].astype(str).str.contains("short", case=False).any()
@@ -161,7 +167,9 @@ def test_two_passes_order_delayed_before_new() -> None:
         ScriptedStrategy(make_dataset(closes, "BBB"), ticker="BBB", opens=[2], closes=[3], tplusn=0),
     ]
     config = EngineConfig(initial_cash=10_000.0, trade_size=1_000.0)
-    result = EventDrivenBacktest(strategies, config).run()
+    result = EventDrivenBacktest(
+        strategies, config, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
 
     ## Both round trips should complete once delays work.
     assert result.num_trades == 2

@@ -36,14 +36,14 @@ Long-only: an option LONG thesis buys a call package and a SHORT thesis buys a p
 | Type tooling | No mypy. **ruff** plus runtime validation mixins (`typeguard`) |
 | Relation to Simulator | Different engine (event-driven). Not a replacement |
 | Corporate date meaning and dividend cash timing | Decide later (evidence leans ex-date) |
-| Data loading | Run-owned loader and derived cache for options. Exact-session snapshots load on demand and are shared by selection, execution and review. |
+| Data loading | A `BacktestMarketData` owns accounting closes for a run (default `chain_spot`, switchable to `spot`). Signal bars come from `load_strategy_bars` → `MarketData`. Option snapshots are run-owned, load on demand, and are shared by selection, execution and review. |
 | Actor customization | Pass `PipelineSpec` with **ready** role instances (or zero-arg callables resolved in `__post_init__`). Role bases type the slots. `actors=` replaces the whole crew. No `ActorDeps`. Live/runtime seams beyond actors: see `LIVE_EXTENSION.md` |
 
 ---
 
 ## How one day runs
 
-0. Build the calendar and the run-owned market data views. Stock bars can load upfront; option snapshots load as needed.
+0. Build the calendar from strategy bars and the run-owned `BacktestMarketData`. Signals use strategy bars. Fills, marks, corporate and rate data load on demand through `BacktestMarketData`.
 1. Apply corporate events, revalue at the close, and run the safety check. When several option exits target one lot, corporate forced closes take precedence over expiry, then finalization, then pending review or roll work.
 2. Settle review sells due today. Process delayed strategy intents and then new ones, with closes before opens within each pass. Carry one order through the fill or skip before admitting the next.
 3. Review held options after regular trading and fresh close marks. Schedule risk exits for the next valid session. The engine enforces the final-session option policy.
@@ -88,14 +88,14 @@ The `EventScheduler` is the ordered to-do list. Events are processed by `(dateti
 
 ### Data loading
 
-`StrategyBarsLoader` loads stock bars. Step 7 adds lazy option snapshots from existing providers, with isolated derived state per run. Consumers share the same exact-session close and market inputs.
+The `BacktestMarketData` owns accounting closes and split factors for fills, marks, corporate events and rates. Step 4A builds its stock side on a `MarketDataSource` ABC (`EquityTimeseriesSource` by default; scripted sources in tests). `EquityPriceSeries` chooses `chain_spot` or `spot` for a run: locked between `begin_run` and `end_run`, free to change before or after. Step 7 adds lazy option snapshots from existing providers, with isolated derived state per run.
 
 | Class | Role |
 |---|---|
-| `DataLoader` | Base: load bars, quotes, and related series for a ticker set and date window |
-| `StrategyBarsLoader` | Default stock loader over strategy datasets |
+| `BacktestMarketData` | Owns all timeseries for the run. Lazy lookups for closes and split history in Step 4A; dividends and option series join in Steps 5 and 7. |
+| `load_strategy_bars` / `MarketData` | Builds calendar and bar indices from strategies. Removed from the fill and mark path in Step 4A. |
 | `OptionDataLoader` | Loads dated option and underlier inputs from existing providers. Owns the run-local derived snapshot cache. |
-| `DataRegistry` | Holds the active loaders; `register(kind, loader)` lets the user plug in a custom one |
+| `DataRegistry` | Not built in Step 4A. BacktestMarketData picks its source per series. Step 7 decides whether a registry is still needed. |
 | `MarketData` | Read-only calendar and price view. Picker, product, broker and reviewer share the same option snapshot by package and session. |
 
 ### Shared types (new home)
@@ -167,7 +167,7 @@ Option orders and fills carry the typed instrument, positive whole quantity, str
 
 ### Steps 7–9 option workflow
 
-**Step 7 — Market data.** Build `DataLoader`, `DataRegistry`, and a lazy, run-owned `OptionDataLoader`; keep `StrategyBarsLoader` for stocks. Picker, product, broker and reviewer share one read-only `MarketData` view. Key derived snapshots by canonical package ID and session within the run. An exact-session snapshot includes net close premium, spread when available, unscaled net Greeks, dated strike and expiry per leg, spot, and chain spot. A missing required leg makes the package snapshot unavailable. A carried mark retains its observation date and is ineligible for ordinary fills and current-session review. Reuse existing providers through the data adapter and keep derived state separate from live/shared caches.
+**Step 7 — Option data.** Add a lazy, run-owned `OptionDataLoader` to the `BacktestMarketData` from Step 4A. Stock closes already come from BacktestMarketData by then. Picker, product, broker and reviewer share one read-only `MarketData` view. Key derived snapshots by canonical package ID and session within the run. An exact-session snapshot includes net close premium, spread when available, unscaled net Greeks, dated strike and expiry per leg, spot, and chain spot. A missing required leg makes the package snapshot unavailable. A carried mark retains its observation date and is ineligible for ordinary fills and current-session review. Reuse existing providers through the data adapter and keep derived state separate from live/shared caches.
 
 **Step 8 — Signal to fill.**
 

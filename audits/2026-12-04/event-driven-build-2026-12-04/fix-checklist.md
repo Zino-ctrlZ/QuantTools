@@ -45,7 +45,7 @@ This plan builds in **thin vertical slices**. Each step ends with a working even
 | S2 | No `StopEvent`. `WipeoutGuard` returns "stop after today" through the run context, and the engine checks it once per day. | A second source that can stop a run | Promote the flag to an event once two sources exist |
 | S3 | No `PositionChangedEvent` in the stock path. Strategy state is synced inside the fill (gap G1). The event is created in Step 9, when `RollCoordinator` needs to hear about outcomes. | Several listeners that need position changes | Already planned for Step 9 |
 | S4 | No `PositionReviewer` or `FinalizeRule` for stocks. The engine closes everything on the last day, exactly as `Simulator` does (E10). The reviewer is created in Step 8, with `PositionAnalyzer`. | Stop rules for stocks | `StopRule` arrives with the reviewer |
-| S5 | No `DataLoader` registry until a second loader exists. Steps 1–5 read prices from the strategies' own bars through one `StrategyBarsLoader`. | Custom user data before options exist | Step 7 adds `DataRegistry` and `OptionDataLoader` |
+| S5 | Steps 1–4 read stock prices from the strategies' own bars through `load_strategy_bars`. Step 4A moves fill, mark, corporate and rate data to one `BacktestMarketData`. | Custom user data before options exist | Step 7 adds an `OptionDataLoader` to the `BacktestMarketData` |
 | S6 | Liquidity limits, retries, `OrderRejectedEvent` and seeded random cost models are optional and come after options. CLASS_DESIGN fixes fills at the close, and the stock path does not need them. | Realistic small-cap or option fills | Step 11, scheduled on demand |
 | S7 | Events are type-checked only when `validate_events=True` (on in tests, off by default). Config and records are always checked (T2). | Silent wrong types in large production runs | Turn it on per run; the cost is measured in Step 1 |
 | S8 | Strategies are converted into `SystematicMultiAsset` (`as_book`) after the engine is proven. Steps 1–5 build books by hand in tests. | Callers who only have `StrategyBase` | Step 6 |
@@ -76,6 +76,7 @@ This plan builds in **thin vertical slices**. Each step ends with a working even
 | 2 | Real stock semantics | Delays, re-check flags, two passes per day, sizing, costs, skips, several tickers | Cases B–E acceptance |
 | 3 | Book routing and wipeout | `BookRouting`, `WipeoutGuard` | Cases F–G acceptance |
 | 4 | Hardening (**foundation gate**) | Error policy, read-only view, determinism, two runs in one process, invariant loop, public API | A–G green; ruff clean; post-completion doc |
+| 4A | BacktestMarketData (stock data) | Lazy closes, split history, run-owned cache; chain_spot/spot switch; no StrategySync conversion | Loader acceptance 4A-1 to 4A-6; A–G unchanged |
 | 5 | Corporate events for stocks | Static source, stock handlers, price basis | Hand-built cases exact; A–G still match |
 | 6 | Converters and real corporate data | `as_book`, `DataManagerCorporateEvents` | Converted run equals hand-built run; known split and dividend found |
 | 7 | Data registry and option data | One run-owned option snapshot view shared by selection, execution, and review | Exact dated snapshots, registry substitution, and cache isolation |
@@ -166,7 +167,7 @@ Unit tests: `test_scheduler.py` checks ordering by date, then priority, then seq
 
 | Asset | Kind | Notes |
 |-------|------|-------|
-| `StrategyBarsLoader` + `MarketData` | classes | Reads `_close`, `_index`, `_dates_map` from the built strategies once before the calendar. `MarketData` is read-only (`close`, `bar_index`, `calendar`). |
+| `load_strategy_bars` + `MarketData` | function + class | Reads `_index` / `_dates_map` from the built strategies once before the calendar. `MarketData` is read-only (`bar_index`, `calendar`). |
 | `BookSignalSource` | actor | Stage `SIGNALS`: for each strategy key with a bar today, call `should_open` / `should_close` and emit at most one `SignalEvent`, with an open winning over a close (E2). |
 | `StrategySync` | class | Calls `open_action` / `close_action` and returns entry and exit info (G1, E7). Owned by the signal source and handed to the manager. |
 | `OrderPlanner` | actor | `SignalEvent` → `OrderEvent`. Skips an open if the key is already held or has no bar (E8). Sizes through `SharedCash.resolve_notional`. |
@@ -263,7 +264,40 @@ Unit tests: `test_scheduler.py` checks ordering by date, then priority, then seq
 
 **Done when:** all of the above are green, `post-completion.md` is written with the foundation day-loop diagram, and `/ponytail-review` has been run on the package with its delete findings applied.
 
-**Continue:** Steps 5, 6 and 7 can proceed in parallel after this gate, because they touch separate folders (`corporate/`, `adapters.py`, `data/`).
+**Continue:** Step 4A (BacktestMarketData) comes next. Step 5 needs the loader's return shape, so it waits for Step 4A. Steps 6 and 7 follow the same rule.
+
+---
+
+## Step 4A — BacktestMarketData (stock data)
+
+**Why now:** `BacktestMarketData` gives every price the engine reads for fills, marks, corporate events and rates. Step 5 depends on what this object returns, so it comes first.
+
+**Decided (Option A, 2026-12-13)**
+
+- The `BacktestMarketData` owns accounting prices for a run. Fills and marks read it by **ticker + date**.
+- Default series is **`chain_spot`**. `EngineConfig.equity_price_series` switches the same accounting path to **`spot`**. One path either way; no conversion math.
+- `equity_price_series` is frozen on `EngineConfig` after construction. `BacktestMarketData.price_series` is locked only between `begin_run` and `end_run`. Mid-run changes raise; before/after a run is allowed.
+- No `to_adjusted` and no price conversion at `StrategySync`. The book already has the prices strategies need. Sync receives the fill price as-is.
+- `load_strategy_bars` / `MarketData` stay for **calendar, bar index, and signals only**. They leave the fill and mark price path.
+- Loads are lazy. Exact-date misses return `None` (no carry-forward). Missing fill price → journal skip. Marks keep `MissingMarkPolicy`.
+- No start-of-run book vs market-data cross-check.
+- Default production source: `EquityTimeseriesSource` over `MarketTimeseries`. Tests inject `ScriptedMarketDataSource` (ABC source seam, not a Protocol).
+- Stock only for now. Option series join in Step 7. D10 closed as Option A.
+
+**Build (by concern)**
+
+| Concern | Asset | Born in this step |
+|---|---|---|
+| Lookups | `BacktestMarketData` with `close(ticker, date)` and `split_factor(ticker, date)`. Missing → None. | `BacktestMarketData` |
+| Series switch | `EquityPriceSeries` on frozen `EngineConfig`; run-scoped lock on `BacktestMarketData` (`begin_run`/`end_run`) | `EquityPriceSeries` |
+| Source ABC | `MarketDataSource` with abstract `close` / `split_factor`; `ScriptedMarketDataSource`; `EquityTimeseriesSource` | `trade/backtester_/event_driven/data/` |
+| Engine wiring | `FillBroker` and `PortfolioManager` read accounting; bars stay for indices | — |
+
+**Tests**
+
+- 4A-1 Lazy loading; 4A-2 Split history; 4A-3 Switch selects series; 4A-4 Isolation; 4A-5 A–G parity with scripted chain_spot = strategy closes; 4A-6 Missing close → skip.
+
+**Done when:** the 4A tests pass, ruff is clean, and cases A to G are unchanged with scripted accounting.
 
 ---
 
@@ -276,7 +310,7 @@ Unit tests: `test_scheduler.py` checks ordering by date, then priority, then seq
 | Concern | Asset | Born in this step |
 |---------|-------|-------------------|
 | Records | `SplitEvent`, `DividendEvent`, `StockDividendEvent`, `MergerEvent`, `SymbolChangeEvent`, `DelistingEvent` (spin-off waits until it is supported). `QuantityScale`, `CashCredit`, `InstrumentSwap`, `ForcedClose`. `CorporateActionRecord`. Each checks its own numbers after the type check. | All of these |
-| Price basis (D10) | `PriceBasis` with no default. The stock product config must declare it. Handlers record "not applied" when the prices already include the event. | `PriceBasis`, `StockProductConfig.price_basis` |
+| Price basis (D10, closed Option A) | Fills/marks use `chain_spot` by default; switch to `spot` via frozen `equity_price_series`. Same accounting math; no StrategySync conversion. | Closed in Step 4A |
 | Sources | `NoCorporateEvents` (default) and `StaticCorporateEvents`. The base class is extracted now, because there are two. | `CorporateEventSource` |
 | Handlers | One function per event type for stocks, in a dict registry keyed by event type. Unsupported events follow `UnsupportedEventPolicy`. | `UnsupportedEventPolicy` |
 | Actor | `CorporateEventActor` at a new `CORPORATE` stage, **before** `REVALUE`. It emits `CorporateAdjustmentEvent` (priority 0). `Portfolio.apply_adjustment` applies it, and `StrategySync` is told about forced closes. | `Stage.CORPORATE`, `CorporateAdjustmentEvent`, `CashReason.DIVIDEND`, `CashReason.MERGER_PROCEEDS`, `CloseReason.CORPORATE` |
@@ -318,7 +352,7 @@ Use this section as the build contract for the first options release. It resolve
 
 ## Step 7 — Data registry and option data
 
-**Build first:** `DataLoader`, `DataRegistry.register(kind, loader)`, `OptionDataLoader`, and the read-only option view of `MarketData`. Keep `StrategyBarsLoader` for stocks. Create one option loader and one derived-snapshot store per run. The picker adapter, product, broker, and reviewer get the same dated market-data view. Load option data lazily for the execution or review session. An exact-date snapshot identifies the canonical contract package and date and contains net close premium, bid/ask/spread when available, unscaled net Greeks, each leg's expiry and strike for that date, and spot and chain spot. A close and a mark use the same net premium basis. Calculate spread marks and Greeks from all legs together. Missing required legs make the snapshot unavailable.
+**Build first:** an `OptionDataLoader` that plugs into the `BacktestMarketData` from Step 4A, and the read-only option view of `MarketData`. Stock closes already come from BacktestMarketData. Create one option loader and one derived-snapshot store per run. The picker adapter, product, broker, and reviewer get the same dated market-data view. Load option data lazily for the execution or review session. An exact-date snapshot identifies the canonical contract package and date and contains net close premium, bid/ask/spread when available, unscaled net Greeks, each leg's expiry and strike for that date, and spot and chain spot. A close and a mark use the same net premium basis. Calculate spread marks and Greeks from all legs together. Missing required legs make the snapshot unavailable.
 
 | Legacy branch | Disposition | New owner and contract |
 |---|---|---|

@@ -11,7 +11,7 @@ from trade.backtester_.event_driven.actors.base import BrokerBase, PortfolioMana
 from trade.backtester_.event_driven.actors.portfolio_manager import PortfolioManager
 from trade.backtester_.event_driven.events import Event, OrderEvent
 from trade.tests.event_driven.cases import case_a
-from trade.tests.event_driven.fixtures import ScriptedStrategy, make_dataset
+from trade.tests.event_driven.fixtures import SCRIPT_ACCOUNTING_FACTORY, ScriptedStrategy, make_dataset
 
 
 class CountingBroker(BrokerBase):
@@ -67,5 +67,10 @@ def test_case_a_with_default_and_empty_pipeline() -> None:
         strategies = [
             ScriptedStrategy(make_dataset(prices), opens=[0, 3], closes=[2, 5], tplusn=0)
         ]
-        result = EventDrivenBacktest(strategies, config, pipeline=pipeline).run()
+        result = EventDrivenBacktest(
+            strategies,
+            config,
+            pipeline=pipeline,
+            market_data_factory=SCRIPT_ACCOUNTING_FACTORY,
+        ).run()
         assert result.num_trades == 2

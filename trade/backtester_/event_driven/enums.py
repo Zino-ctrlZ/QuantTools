@@ -1,6 +1,5 @@
-"""Enums born with the Step 1 walking skeleton.
+"""Enums for the event-driven stock path.
 
-Only the members the case A path needs. More members arrive in later steps.
 ``PositionEffect`` is owned here for this package; old ``EventDriven.types``
 keeps its copy until an optional re-export is wired later.
 
@@ -10,6 +9,8 @@ Core Enums:
     Direction: Buy or sell for cash-flow sign.
     PositionEffect: Open or close intent on a signal or order.
     Stage: Day-loop stages for actors.
+    EquityPriceSeries: Close family for fills and marks (Step 4A).
+    ErrorPolicy / MissingMarkPolicy: Hardening policies (Step 4).
 """
 
 from __future__ import annotations
@@ -75,3 +76,15 @@ class MissingMarkPolicy(str, Enum):
 
     CARRY_FORWARD = "carry_forward"
     RAISE = "raise"
+
+
+class EquityPriceSeries(str, Enum):
+    """Which equity close series fills and marks use for the whole run.
+
+    Quantity, marks, and equity use the same formulas either way. This enum only
+    chooses which close number is fed in. There is no conversion between the two
+    series and no StrategySync price transform.
+    """
+
+    CHAIN_SPOT = "chain_spot"
+    SPOT = "spot"

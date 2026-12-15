@@ -23,6 +23,11 @@ from EventDriven.types import PositionEffect, SignalID
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_._types import SideInt
 from trade.backtester_.data import PTDataset
+from trade.backtester_.event_driven.data import ScriptedMarketDataSource
+
+## Harness default: copy strategy closes into both chain_spot and spot so A–G
+## parity stays on the old fill numbers after accounting leaves strategy bars.
+SCRIPT_ACCOUNTING_FACTORY = ScriptedMarketDataSource.from_strategies
 
 
 def make_dataset(closes: list[float], ticker: str = "TEST") -> PTDataset:

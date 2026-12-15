@@ -25,7 +25,7 @@ from trade.backtester_.event_driven.ids import StrategyKey
 from trade.backtester_.event_driven.portfolio import Portfolio, TradeLedger
 from trade.tests.event_driven.cases import case_a, case_f
 from trade.tests.event_driven.cross_check import assert_close_results
-from trade.tests.event_driven.fixtures import ScriptedStrategy, make_dataset
+from trade.tests.event_driven.fixtures import SCRIPT_ACCOUNTING_FACTORY, ScriptedStrategy, make_dataset
 
 
 class _ExplodingActor(Actor):
@@ -48,7 +48,9 @@ def test_error_policy_stop_raises_with_chain() -> None:
     )
     spec = PipelineSpec(extras=(_ExplodingActor(),))
     with pytest.raises(RuntimeError, match="_ExplodingActor.*SignalEvent#"):
-        EventDrivenBacktest(bundle.source, cfg, pipeline=spec).run()
+        EventDrivenBacktest(
+            bundle.source, cfg, pipeline=spec, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+        ).run()
 
 
 def test_error_policy_log_and_continue_records_error() -> None:
@@ -60,7 +62,9 @@ def test_error_policy_log_and_continue_records_error() -> None:
         error_policy=ErrorPolicy.LOG_AND_CONTINUE,
     )
     spec = PipelineSpec(extras=(_ExplodingActor(),))
-    result = EventDrivenBacktest(bundle.source, cfg, pipeline=spec).run()
+    result = EventDrivenBacktest(
+        bundle.source, cfg, pipeline=spec, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
 
     assert isinstance(result, EventDrivenResult)
     assert len(result.errors) >= 1
@@ -104,7 +108,9 @@ def test_missing_mark_policy_carry_forward_and_raise() -> None:
         trade_size=1_000.0,
         missing_mark_policy=MissingMarkPolicy.CARRY_FORWARD,
     )
-    res_carry = EventDrivenBacktest([strat_a, strat_b], cfg_carry).run()
+    res_carry = EventDrivenBacktest(
+        [strat_a, strat_b], cfg_carry, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
     assert isinstance(res_carry, EventDrivenResult)
     assert res_carry.num_trades == 1
 
@@ -114,7 +120,9 @@ def test_missing_mark_policy_carry_forward_and_raise() -> None:
         missing_mark_policy=MissingMarkPolicy.RAISE,
     )
     with pytest.raises(RuntimeError, match="Missing mark for held key"):
-        EventDrivenBacktest([strat_a, strat_b], cfg_raise).run()
+        EventDrivenBacktest(
+            [strat_a, strat_b], cfg_raise, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+        ).run()
 
 
 def test_two_runs_one_process_deterministic() -> None:
@@ -125,8 +133,12 @@ def test_two_runs_one_process_deterministic() -> None:
         percent_of_capital=bundle.sim_kwargs["percent_of_capital"],
         min_cash=bundle.sim_kwargs["min_cash"],
     )
-    first = EventDrivenBacktest(bundle.source, cfg).run()
-    second = EventDrivenBacktest(bundle.source, cfg).run()
+    first = EventDrivenBacktest(
+        bundle.source, cfg, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
+    second = EventDrivenBacktest(
+        bundle.source, cfg, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
 
     assert_close_results(first, second)
     assert first.corporate_actions == ()

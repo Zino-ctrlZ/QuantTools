@@ -15,7 +15,11 @@ from typing import Optional, Union
 from pydantic import ConfigDict, Field
 
 from trade.backtester_.event_driven.config.base import FrozenBaseConfig, pydantic_dataclass
-from trade.backtester_.event_driven.enums import ErrorPolicy, MissingMarkPolicy
+from trade.backtester_.event_driven.enums import (
+    EquityPriceSeries,
+    ErrorPolicy,
+    MissingMarkPolicy,
+)
 from trade.backtester_.simulator.core import BuyingPowerPolicy
 
 
@@ -82,6 +86,14 @@ class EngineConfig(FrozenBaseConfig):
     missing_mark_policy: MissingMarkPolicy = Field(
         default=MissingMarkPolicy.CARRY_FORWARD,
         description="Carry last mark forward with a warning (default) or raise when a held key has no bar.",
+    )
+    equity_price_series: EquityPriceSeries = Field(
+        default=EquityPriceSeries.CHAIN_SPOT,
+        description=(
+            "Equity close series for fills and marks. Default chain_spot; set spot "
+            "to use equity spot closes instead. Frozen after construction — "
+            "reassignment raises; build a new EngineConfig instead."
+        ),
     )
 
     def __post_init__(self) -> None:

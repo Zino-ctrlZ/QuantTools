@@ -12,6 +12,7 @@ from trade.backtester_.event_driven.scheduler import EventScheduler
 from trade.backtester_.simulator import Simulator
 from trade.tests.event_driven.cases import case_f, case_g
 from trade.tests.event_driven.cross_check import assert_close_results
+from trade.tests.event_driven.fixtures import SCRIPT_ACCOUNTING_FACTORY
 
 
 def _engine_config_from_sim_kwargs(sim_kwargs: dict, *, validate_events: bool = False) -> EngineConfig:
@@ -33,7 +34,9 @@ def test_case_f_book_routing_matches_simulator() -> None:
     bundle = case_f()
     sim_res = Simulator(bundle.source, **bundle.sim_kwargs).run()
     cfg = _engine_config_from_sim_kwargs(bundle.sim_kwargs, validate_events=True)
-    ed_res = EventDrivenBacktest(bundle.source, cfg).run()
+    ed_res = EventDrivenBacktest(
+        bundle.source, cfg, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
 
     assert_close_results(sim_res, ed_res)
     assert ed_res.num_trades == 2
@@ -46,7 +49,9 @@ def test_case_g_wipeout_guard_matches_simulator() -> None:
     bundle = case_g()
     sim_res = Simulator(bundle.source, **bundle.sim_kwargs).run()
     cfg = _engine_config_from_sim_kwargs(bundle.sim_kwargs, validate_events=True)
-    ed_res = EventDrivenBacktest(bundle.source, cfg).run()
+    ed_res = EventDrivenBacktest(
+        bundle.source, cfg, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
 
     assert_close_results(sim_res, ed_res)
     assert ed_res.num_trades == 1

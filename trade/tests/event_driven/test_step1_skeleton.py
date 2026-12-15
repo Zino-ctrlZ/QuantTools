@@ -10,7 +10,7 @@ from trade.backtester_.event_driven import EngineConfig, EventDrivenBacktest
 from trade.backtester_.simulator import Simulator
 from trade.tests.event_driven.cases import case_a
 from trade.tests.event_driven.cross_check import assert_close_results
-from trade.tests.event_driven.fixtures import ScriptedStrategy, make_dataset
+from trade.tests.event_driven.fixtures import SCRIPT_ACCOUNTING_FACTORY, ScriptedStrategy, make_dataset
 
 
 def test_case_a() -> None:
@@ -23,7 +23,9 @@ def test_case_a() -> None:
         initial_cash=float(bundle.sim_kwargs["capital"]),
         trade_size=float(bundle.sim_kwargs["trade_size"]),
     )
-    result = EventDrivenBacktest(strategies, config).run()
+    result = EventDrivenBacktest(
+        strategies, config, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
 
     assert result.num_trades == 2
     assert list(result.trades_df["close_reason"]) == ["signal", "signal"]
@@ -47,6 +49,8 @@ def test_case_a_optional_simulator_cross_check() -> None:
         initial_cash=float(bundle.sim_kwargs["capital"]),
         trade_size=float(bundle.sim_kwargs["trade_size"]),
     )
-    ed = EventDrivenBacktest(strategies_ed, config).run()
+    ed = EventDrivenBacktest(
+        strategies_ed, config, market_data_factory=SCRIPT_ACCOUNTING_FACTORY
+    ).run()
     sim = Simulator(strategies_sim, **bundle.sim_kwargs).run()
     assert_close_results(ed, sim)

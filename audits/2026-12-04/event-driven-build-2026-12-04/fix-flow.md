@@ -14,7 +14,8 @@ flowchart TD
   S1 --> S2[Step 2 Stock semantics cases B to E]
   S2 --> S3[Step 3 Book routing and wipeout cases F G]
   S3 --> S4[Step 4 Hardening - foundation gate]
-  S4 --> S5[Step 5 Corporate stocks]
+  S4 --> S4A[Step 4A BacktestMarketData stock]
+  S4A --> S5[Step 5 Corporate stocks]
   S4 --> S6[Step 6 Converters and DM corporate data]
   S4 --> S7[Step 7 Data registry and option data]
   S5 --> S6
@@ -26,7 +27,7 @@ flowchart TD
   S10 --> S11[Step 11 Optional extras]
 ```
 
-Steps 5 and 7 can run in parallel after the gate, because they touch separate folders. Step 6's converter half can also start right after Step 4; only its corporate-data half needs Step 5.
+Step 4A (BacktestMarketData) runs next, because Step 5 needs its loader contract. After Step 4A, Steps 5 and 7 can run in parallel, because they touch separate folders. Step 6's converter half can also start right after Step 4; only its corporate-data half needs Step 5.
 
 ---
 
@@ -159,6 +160,7 @@ sequenceDiagram
 | Step 2 | pending | |
 | Step 3 | pending | |
 | Step 4 | pending | |
+| Step 4A | done | Option A: chain_spot default, spot switch, no StrategySync conversion |
 | Step 5 | pending | |
 | Step 6 | pending | |
 | Step 7 | pending | |

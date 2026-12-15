@@ -10,6 +10,7 @@ from typing import Dict, Iterator, List, Optional, Type
 
 from trade.backtester_.event_driven.actors.base import PortfolioManagerBase, RunContext
 from trade.backtester_.event_driven.actors.signal_source import StrategySync
+from trade.backtester_.event_driven.data import BacktestMarketData
 from trade.backtester_.event_driven.enums import CloseReason, Direction, MissingMarkPolicy, Stage
 from trade.backtester_.event_driven.events import Event, FillEvent, StopEvent
 from trade.backtester_.event_driven.market_data import MarketData
@@ -26,7 +27,8 @@ class PortfolioManager(PortfolioManagerBase):
     def __init__(
         self,
         portfolio: Portfolio,
-        market: MarketData,
+        bars: MarketData,
+        market_data: BacktestMarketData,
         sync: StrategySync,
         *,
         missing_mark_policy: MissingMarkPolicy = MissingMarkPolicy.CARRY_FORWARD,
@@ -35,12 +37,14 @@ class PortfolioManager(PortfolioManagerBase):
 
         Args:
             portfolio: Only portfolio this manager mutates.
-            market: Read-only marks.
+            bars: Strategy bar view for bar indices on marks.
+            market_data: Run-owned closes for mark prices by ticker.
             sync: Strategy open/close sync (from the signal source).
             missing_mark_policy: Carry last price forward with warning, or raise.
         """
         self._portfolio = portfolio
-        self._market = market
+        self._bars = bars
+        self._market_data = market_data
         self._sync = sync
         self._missing_mark_policy = missing_mark_policy
 
@@ -53,8 +57,9 @@ class PortfolioManager(PortfolioManagerBase):
         if stage is Stage.REVALUE:
             marks: Dict[StrategyKey, tuple[float, int]] = {}
             for key in list(self._portfolio.positions):
-                price = self._market.close(key, ctx.today)
-                index = self._market.bar_index(key, ctx.today)
+                pos = self._portfolio.positions[key]
+                price = self._market_data.close(pos.ticker, ctx.today)
+                index = self._bars.bar_index(key, ctx.today)
                 if price is None or index is None:
                     if self._missing_mark_policy is MissingMarkPolicy.RAISE:
                         raise KeyError(

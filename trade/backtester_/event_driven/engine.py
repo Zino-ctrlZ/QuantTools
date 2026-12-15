@@ -24,7 +24,7 @@ Processing Flow:
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Type
+from typing import Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Type
 
 import pandas as pd
 
@@ -39,12 +39,13 @@ from trade.backtester_.event_driven.actors.portfolio_manager import PortfolioMan
 from trade.backtester_.event_driven.actors.signal_source import BookSignalSource, StrategySync
 from trade.backtester_.event_driven.cash import SharedCash, build_shared_cash
 from trade.backtester_.event_driven.config import EngineConfig
+from trade.backtester_.event_driven.data import BacktestMarketData, MarketDataSource
 from trade.backtester_.event_driven.delay import SignalDelayBag
 from trade.backtester_.event_driven.enums import CloseReason, ErrorPolicy, Stage
 from trade.backtester_.event_driven.events import Event, StopEvent
 from trade.backtester_.event_driven.ids import StrategyKey
 from trade.backtester_.event_driven.journal import Journal
-from trade.backtester_.event_driven.market_data import MarketData, StrategyBarsLoader
+from trade.backtester_.event_driven.market_data import MarketData, load_strategy_bars
 from trade.backtester_.event_driven.pipeline import PipelineSpec
 from trade.backtester_.event_driven.portfolio import Portfolio, PortfolioView, TradeLedger
 from trade.backtester_.event_driven.recorder import ViewDayRecorder
@@ -106,6 +107,11 @@ class EventDrivenBacktest:
         source: BookSource,
         config: EngineConfig,
         pipeline: Optional[PipelineSpec] = None,
+        *,
+        market_data_source: Optional[MarketDataSource] = None,
+        market_data_factory: Optional[
+            Callable[[Mapping[StrategyKey, StrategyBase]], MarketDataSource]
+        ] = None,
     ) -> None:
         """Store book (or convertible source), config, and optional actor overrides.
 
@@ -119,14 +125,23 @@ class EventDrivenBacktest:
             source: ``SystematicMultiAsset``, ``MultiAssetStrategy``, one
                 ``StrategyBase``, or a sequence of strategies.
             config: Capital and run settings.
-            pipeline: Optional ready actors; None uses the default four workers.
+            pipeline: Optional ready actors; None uses the default stock crew.
+            market_data_source: Optional concrete equity data source for the run.
+            market_data_factory: Optional factory called after strategies are
+                built (harness tests use this to copy strategy closes). When
+                both source and factory are None, ``BacktestMarketData`` builds
+                its default ``EquityTimeseriesSource``.
         """
+        if market_data_source is not None and market_data_factory is not None:
+            raise ValueError("Pass only one of market_data_source or market_data_factory")
         self._book: SystematicMultiAsset = as_book(source)
         ## List / single StrategyBase keep live instances (params, tplusn, scripts).
         ## Books and MultiAsset rebuild via ``build`` so each run is fresh.
         self._fixed_children: Optional[Dict[str, StrategyBase]] = _fixed_children_from(source)
         self.config = config
         self.pipeline_spec = pipeline
+        self._market_data_source = market_data_source
+        self._market_data_factory = market_data_factory
 
     def run(self) -> EventDrivenResult:
         """Walk the calendar through stages and return an EventDrivenResult.
@@ -134,24 +149,118 @@ class EventDrivenBacktest:
         Returns:
             Simulator-compatible ``EventDrivenResult`` for the run.
         """
+        strategies = self._build_strategies()
+        keys = list(strategies)
+        start = self._resolve_start(strategies)
+        bars = load_strategy_bars(strategies, start_date=start)
+        market_data = self._build_market_data(strategies, bars, start)
+        ## Series/source stay mutable until begin_run; unlock again when the walk ends.
+        market_data.begin_run()
+        try:
+            cash, portfolio, view, journal, sync, delays = self._build_portfolio_stack(
+                keys, strategies
+            )
+            pipeline = self._freeze_pipeline(
+                self._compose_actors(
+                    self._book, strategies, bars, market_data, portfolio, view, cash, sync, delays
+                )
+            )
+
+            scheduler = EventScheduler(validate_events=self.config.validate_events)
+            ctx = RunContext(today=bars.calendar[0], scheduler=scheduler)
+            logger.info(
+                "EventDrivenBacktest.run start days=%s capital=%s trade_size=%s children=%s price_series=%s",
+                len(bars.calendar),
+                self.config.initial_cash,
+                self.config.trade_size,
+                len(strategies),
+                self.config.equity_price_series.value,
+            )
+
+            stopped = self._run_calendar(bars, ctx, pipeline, journal, view)
+            self._finalize_open_positions(stopped, bars, ctx, portfolio, sync, journal, view)
+
+            for strategy in strategies.values():
+                strategy.reset_strategy_state()
+
+            skipped = list(journal.skipped) + list(cash.account.skipped)
+            base_result = ResultBuilder(
+                strategies,
+                journal.daily,
+                portfolio.trades,
+                skipped,
+                stats_level="full",
+                track_exposure=True,
+            ).build()
+            result = EventDrivenResult.from_simulation_result(
+                base_result,
+                errors=tuple(journal.errors),
+            )
+            logger.info(
+                "EventDrivenBacktest.run done trades=%s equity_end=%s",
+                result.num_trades,
+                float(result.eq.iloc[-1]) if len(result.eq) else None,
+            )
+            return result
+        finally:
+            market_data.end_run()
+
+    def _build_strategies(self) -> Dict[StrategyKey, StrategyBase]:
+        """Resolve live strategy children for this run."""
         if self._fixed_children is not None:
             children = self._fixed_children
         else:
             ## Fresh children every book run so rules and position state never stack.
             children = self._book.build()
-        strategies: Dict[StrategyKey, StrategyBase] = {
-            StrategyKey(key): child for key, child in children.items()
-        }
-        keys = list(strategies)
-        start: Optional[pd.Timestamp] = None
-        if self.config.start_date is not None:
-            start = pd.Timestamp(to_datetime(self.config.start_date))
-        else:
-            ## Match Simulator: earliest strategy start_trading_date when set.
-            starts = [s.start_date for s in strategies.values() if s.start_date is not None]
-            start = min(starts) if starts else None
+        return {StrategyKey(key): child for key, child in children.items()}
 
-        market = StrategyBarsLoader.load(strategies, start_date=start)
+    def _resolve_start(
+        self, strategies: Mapping[StrategyKey, StrategyBase]
+    ) -> Optional[pd.Timestamp]:
+        """Pick the first trade date from config or the earliest strategy start."""
+        if self.config.start_date is not None:
+            return pd.Timestamp(to_datetime(self.config.start_date))
+        ## Match Simulator: earliest strategy start_trading_date when set.
+        starts = [s.start_date for s in strategies.values() if s.start_date is not None]
+        return min(starts) if starts else None
+
+    def _build_market_data(
+        self,
+        strategies: Mapping[StrategyKey, StrategyBase],
+        bars: MarketData,
+        start: Optional[pd.Timestamp],
+    ) -> BacktestMarketData:
+        """Build run-owned market data (default equity source, or an injected one)."""
+        if self._market_data_factory is not None:
+            source = self._market_data_factory(strategies)
+            return BacktestMarketData(
+                source,
+                price_series=self.config.equity_price_series,
+            )
+        if self._market_data_source is not None:
+            return BacktestMarketData(
+                self._market_data_source,
+                price_series=self.config.equity_price_series,
+            )
+        end_str = bars.calendar[-1].strftime("%Y-%m-%d") if len(bars.calendar) else None
+        start_str = (
+            start.strftime("%Y-%m-%d")
+            if start is not None
+            else (bars.calendar[0].strftime("%Y-%m-%d") if len(bars.calendar) else None)
+        )
+        ## BacktestMarketData builds EquityTimeseriesSource on init when source is omitted.
+        return BacktestMarketData(
+            price_series=self.config.equity_price_series,
+            start=start_str,
+            end=end_str,
+        )
+
+    def _build_portfolio_stack(
+        self,
+        keys: List[StrategyKey],
+        strategies: Mapping[StrategyKey, StrategyBase],
+    ) -> Tuple[SharedCash, Portfolio, PortfolioView, Journal, StrategySync, SignalDelayBag]:
+        """Create cash, portfolio, journal, strategy sync, and delay bag."""
         cash = build_shared_cash(
             initial_cash=self.config.initial_cash,
             trade_size=self.config.trade_size,
@@ -162,33 +271,30 @@ class EventDrivenBacktest:
             slippage_pct=self.config.slippage_pct,
         )
         ledger = TradeLedger()
-        portfolio = Portfolio(cash, ledger, initial_capital=self.config.initial_cash, strategy_keys=keys)
+        portfolio = Portfolio(
+            cash, ledger, initial_capital=self.config.initial_cash, strategy_keys=keys
+        )
         view = PortfolioView(portfolio)
-        scheduler = EventScheduler(validate_events=self.config.validate_events)
         daily = ViewDayRecorder(keys, track_exposure=True)
         journal = Journal(daily)
         sync = StrategySync(strategies)
-        ## Engine owns the tplusn bag (Simulator OrderManager equivalent).
         delays = SignalDelayBag()
-        pipeline = self._freeze_pipeline(
-            self._compose_actors(self._book, strategies, market, portfolio, view, cash, sync, delays)
-        )
+        return cash, portfolio, view, journal, sync, delays
 
-        ctx = RunContext(today=market.calendar[0], scheduler=scheduler)
-        logger.info(
-            "EventDrivenBacktest.run start days=%s capital=%s trade_size=%s children=%s",
-            len(market.calendar),
-            self.config.initial_cash,
-            self.config.trade_size,
-            len(strategies),
-        )
-
+    def _run_calendar(
+        self,
+        bars: MarketData,
+        ctx: RunContext,
+        pipeline: ActorPipeline,
+        journal: Journal,
+        view: PortfolioView,
+    ) -> bool:
+        """Seed the day recorder, walk each session, and return whether a stop fired."""
         ## Flat seed before any fills so day-1 opens do not rewrite starting equity.
-        seed_ts = pd.Timestamp(market.calendar[0] - pd.tseries.offsets.BDay(1))
+        seed_ts = pd.Timestamp(bars.calendar[0] - pd.tseries.offsets.BDay(1))
         journal.record_day(seed_ts, view)
-
         stopped = False
-        for ts in market.calendar:
+        for ts in bars.calendar:
             ctx.today = ts
             for stage in _STAGES:
                 if self._run_stage(stage, ctx, pipeline, journal):
@@ -197,47 +303,38 @@ class EventDrivenBacktest:
             if stopped:
                 logger.info("EventDrivenBacktest.run stopped early date=%s", ts.date())
                 break
+        return stopped
 
-        ## Only finalize when the loop ran to the end (not after a wipeout stop).
-        if not stopped:
-            last = market.calendar[-1]
-            ctx.today = last
-            open_keys = list(portfolio.positions)
-            if open_keys:
-                index_by_key = {k: portfolio.positions[k].last_index for k in open_keys}
-                portfolio.close_all_prices(last, reason=CloseReason.FINALIZE)
-                for key in open_keys:
-                    sync.close_action(key, index=index_by_key[key])
-                journal.replace_last_day(last, view)
-
-        for strategy in strategies.values():
-            strategy.reset_strategy_state()
-
-        skipped = list(journal.skipped) + list(cash.account.skipped)
-        base_result = ResultBuilder(
-            strategies,
-            daily,
-            portfolio.trades,
-            skipped,
-            stats_level="full",
-            track_exposure=True,
-        ).build()
-        result = EventDrivenResult.from_simulation_result(
-            base_result,
-            errors=tuple(journal.errors),
-        )
-        logger.info(
-            "EventDrivenBacktest.run done trades=%s equity_end=%s",
-            result.num_trades,
-            float(result.eq.iloc[-1]) if len(result.eq) else None,
-        )
-        return result
+    def _finalize_open_positions(
+        self,
+        stopped: bool,
+        bars: MarketData,
+        ctx: RunContext,
+        portfolio: Portfolio,
+        sync: StrategySync,
+        journal: Journal,
+        view: PortfolioView,
+    ) -> None:
+        """Close leftovers at the last session when the loop was not stopped early."""
+        if stopped:
+            return
+        last = bars.calendar[-1]
+        ctx.today = last
+        open_keys = list(portfolio.positions)
+        if not open_keys:
+            return
+        index_by_key = {k: portfolio.positions[k].last_index for k in open_keys}
+        portfolio.close_all_prices(last, reason=CloseReason.FINALIZE)
+        for key in open_keys:
+            sync.close_action(key, index=index_by_key[key])
+        journal.replace_last_day(last, view)
 
     def _compose_actors(
         self,
         book: SystematicMultiAsset,
         strategies: Dict[StrategyKey, StrategyBase],
-        market: MarketData,
+        bars: MarketData,
+        market_data: BacktestMarketData,
         portfolio: Portfolio,
         view: PortfolioView,
         cash: SharedCash,
@@ -247,7 +344,8 @@ class EventDrivenBacktest:
         """Merge ``PipelineSpec`` overrides with stock defaults.
 
         Only ``PortfolioManager`` receives the writable ``Portfolio``; every
-        other actor receives the read-only ``PortfolioView``.
+        other actor receives the read-only ``PortfolioView``. Signals still use
+        ``bars``; fills and marks use ``market_data``.
         """
         spec = self.pipeline_spec
         if spec is not None and spec.actors is not None:
@@ -264,15 +362,16 @@ class EventDrivenBacktest:
             if spec is not None and spec.portfolio_manager is not None
             else PortfolioManager(
                 portfolio,
-                market,
+                bars,
+                market_data,
                 sync,
                 missing_mark_policy=self.config.missing_mark_policy,
             )
         )
         routing = (
-            BookRouting(book, strategies, market, view, cash)
+            BookRouting(book, strategies, bars, view, cash)
             if self._fixed_children is None
-            else DirectRouting(market)
+            else DirectRouting(bars)
         )
         signal_source: Actor = (
             spec.signal_source
@@ -280,7 +379,7 @@ class EventDrivenBacktest:
             else BookSignalSource(
                 book,
                 strategies,
-                market,
+                bars,
                 view,
                 sync,
                 delays,
@@ -290,12 +389,18 @@ class EventDrivenBacktest:
         planner: Actor = (
             spec.order_planner
             if spec is not None and spec.order_planner is not None
-            else OrderPlanner(cash, view, market)
+            else OrderPlanner(cash, view, bars)
         )
         broker: Actor = (
             spec.broker
             if spec is not None and spec.broker is not None
-            else FillBroker(view, market, cash)
+            else FillBroker(
+                view,
+                bars,
+                market_data,
+                cash,
+                error_policy=self.config.error_policy,
+            )
         )
         guard: Actor = WipeoutGuard(view, wipeout_floor=self.config.wipeout_floor)
         extras = spec.extras if spec is not None else ()

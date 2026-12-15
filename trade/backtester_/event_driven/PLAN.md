@@ -1,7 +1,7 @@
 # `event_driven` — Redesign Plan
 
 > **Living document.** Update the progress tracker (§1.11), the decision list (§1.12) and the changelog (Part 2, §M) in the same change as the code they describe.
-> Last updated: 2026-12-11 (revision 9) · Status: stock foundation in progress. Steps 7–9 specify the planned options build.
+> Last updated: 2026-12-13 (revision 11) · Status: stock foundation in progress. Step 4A (BacktestMarketData, Option A) done. Steps 7–9 specify the planned options build.
 >
 > Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md). Step-by-step build checklist: [`audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md`](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md).
 >
@@ -44,6 +44,7 @@ What neither has today that we add: stocks and options in one event-driven engin
 | Shared types live in **this package**; optional later re-export from `EventDriven.types`. | Settled 2026-12-06 (D1) |
 | Typing is enforced with **ruff** and runtime validation mixins; no mypy. | Settled 2026-12-06 (D12) |
 | This is **not** a `Simulator` replacement. | Settled 2026-12-06 |
+| Timeseries: `BacktestMarketData` owns accounting closes for a run (default `chain_spot`, switchable to `spot`). Signals keep strategy bars via `load_strategy_bars`. No StrategySync price conversion. Series locked only during the run (`begin_run`/`end_run`). | Confirmed 2026-12-13 (Option A) |
 
 ## 1.3 A day in the backtest
 
@@ -182,7 +183,7 @@ A **product** knows everything specific to one kind of instrument: how to pick t
 | Signal handling | `LONG` signal buys the stock. A `SHORT` signal is skipped (long-only). | `LONG` buys a call. `SHORT` buys a put. Both are long positions. |
 | Choosing the instrument | The ticker. | `OptionProduct` calls the adapter around `OrderPicker`; exits use the held contract. |
 | Trade size | Simulator-style rule (fixed size or percent of capital, times leverage multiplier). | `OptionProduct` sizes against approved dollars, execution premium, per-leg fees and any configured delta cap. |
-| Prices | The strategy's own price data (close). | One run-owned `MarketData` snapshot for the exact option package/session. |
+| Prices | Signals read strategy bars. Fills and marks read `BacktestMarketData` closes (`chain_spot` default, or `spot` via config). | Run-owned option snapshot from the `BacktestMarketData` for the exact package and session. |
 | Units per contract | 1 | 100 (applied once, in the cash calculation) |
 | Reviewing positions | Finalize and stop rules. | `PositionReviewer` applies the lot's persisted limits through `PositionAnalyzerRule`. |
 
@@ -231,6 +232,7 @@ The [audit checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/f
 | 2 | Stock delays, sizing, and costs | Remaining direct-routing stock cases |
 | 3 | Book routing and wipeout | Cases F–G |
 | 4 | Foundation hardening | Error policy, read-only view, determinism and invariants |
+| 4A | BacktestMarketData (stock data) | Lazy closes, split history, run-owned cache; `chain_spot`/`spot` switch; no StrategySync conversion |
 | 5 | Stock corporate events | Exact scripted quantity, basis and cash |
 | 6 | Strategy conversion and corporate data | Converted book and known split/dividend |
 | 7 | Data registry and run-owned option snapshots | 7A–7C: loader substitution, exact snapshots, cache isolation |
@@ -261,7 +263,7 @@ The [audit checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/f
 | D5 | Where do corporate action records and dividend income appear in the result? | Subclass `SimulationResult` (`EventDrivenResult`) with typed extras. |
 | D7 | What happens when a worker fails? | Stop the run. The old default was to log and carry on, which hid wrong numbers. |
 | D9 | What happens to a `SHORT` signal on a stock? | Skip it with a logged reason, so existing strategies keep running. |
-| D10 | Default price basis for stock data. | No default: the caller must declare it. |
+| D10 | Price basis for stock data. | **Closed 2026-12-13 (Option A).** Fills/marks use `chain_spot` by default; `EngineConfig.equity_price_series` switches to `spot`. Same accounting math either way. No StrategySync conversion. Series frozen for the run. |
 | D13 | Corporate event data: are the dividend dates ex-dates or pay dates? | Confirm before building `DataManagerCorporateEvents` (evidence leans ex-date). |
 | D14 | Dividend cash timing. | Ex-date by default. |
 | D15 | How much of "managing" belongs to `PortfolioManager`? | Stewardship only: record outcomes and keep the books straight. |
@@ -400,7 +402,7 @@ trade/backtester_/event_driven/
 ├── cash/                    ← CashAllocator, SharedCash, CashPerAsset
 ├── fills/                   ← FillModel, CloseFill, QuoteFill, slippage, commission, RetryPolicy
 ├── products/                ← Product, StockProduct, OptionProduct, registry, router
-├── data/                    ← loader registry, option data adapter and run-owned snapshots
+├── data/                    ← BacktestMarketData (all timeseries), option data adapter and run-owned snapshots
 ├── corporate/               ← events, adjustments, handlers, sources, policy
 └── portfolio/               ← Portfolio, PortfolioView, positions, TradeLedger, CashLedger, changes, errors
 ```
@@ -451,7 +453,7 @@ Import rules: `ids` and `enums` import nothing from the package. Data-only modul
 | `DelistingEvent` | Force close at `last_price` | Unsupported policy |
 | `SpinOffEvent` | Unsupported policy until `NewPosition` is built | Unsupported policy |
 
-**Price basis.**
+**Price basis (D10 closed, Option A).** Stock fills and marks use `EquityPriceSeries` (`CHAIN_SPOT` default, or `SPOT`). There is no mid-run conversion layer and no `PriceBasis` enum on the stock path for Step 4A.
 
 | `PriceBasis` | Splits | Cash dividends |
 |---|---|---|
@@ -469,7 +471,7 @@ Import rules: `ids` and `enums` import nothing from the package. Data-only modul
 
 ### Steps 7–9 option workflow
 
-**Step 7 — Market data.** Build `DataLoader`, `DataRegistry`, and a lazy, run-owned `OptionDataLoader`; keep `StrategyBarsLoader` for stocks. Picker, product, broker and reviewer share one read-only `MarketData` view. Key derived snapshots by canonical package ID and session within the run. An exact-session snapshot includes net close premium, spread when available, unscaled net Greeks, dated strike and expiry per leg, spot, and chain spot. A missing required leg makes the package snapshot unavailable. A carried mark retains its observation date and is ineligible for ordinary fills and current-session review. Reuse existing providers through the data adapter and keep derived state separate from live/shared caches.
+**Step 7 — Option data.** Add a lazy, run-owned `OptionDataLoader` to the `BacktestMarketData` from Step 4A. Stock closes already come from BacktestMarketData by then. Picker, product, broker and reviewer share one read-only `MarketData` view. Key derived snapshots by canonical package ID and session within the run. An exact-session snapshot includes net close premium, spread when available, unscaled net Greeks, dated strike and expiry per leg, spot, and chain spot. A missing required leg makes the package snapshot unavailable. A carried mark retains its observation date and is ineligible for ordinary fills and current-session review. Reuse existing providers through the data adapter and keep derived state separate from live/shared caches.
 
 **Step 8 — Signal to fill.**
 
@@ -580,3 +582,5 @@ The [Steps 7–9 checklist](../../../audits/2026-12-04/event-driven-build-2026-1
 | 2026-12-06 | Revision 7: D12 revised — drop mypy; keep ruff and runtime validation mixins. |
 | 2026-12-06 | Revision 8: `config/` package (like EventDriven/configs). Step 1 bar preload is temporary; fill/mark data later loads on demand (see market_timeseries). Types in use moved into `ids`/`enums`. `CashEntry` is the CashLedger row. New `EventScheduler` is heap-based (not old Queue scheduler). `Trade`/`trade.py` not lifted — use simulator `TradeRecord` + `TradeLedger`. |
 | 2026-12-11 | Revision 9: Align Steps 7–9 with the audit checklist. Define picker, product, cash, planner, broker, and review ownership; add option data isolation, next-session review, and the roll and forced-exit workflow. |
+| 2026-12-11 | Revision 10: `BacktestMarketData` owns all timeseries for a run and loads on demand (fill, mark, corporate and rate lookups). The book keeps signal data on adjusted prices. The portfolio uses raw prices and converts to adjusted at `StrategySync`. Step 4A added before Step 5. D10 reopened until the loader review. No start-of-run cross-check between the book and BacktestMarketData. BacktestMarketData sits on `MarketTimeseries` from the data manager, not on `retrieve_timeseries`. |
+| 2026-12-13 | Revision 11: Step 4A Option A shipped. Fills/marks read `BacktestMarketData` (`chain_spot` default, switchable to `spot`). `load_strategy_bars` for calendar/bar index/signals only. No StrategySync conversion. `EquityPriceSeries` frozen on config; run-scoped lock on `BacktestMarketData`. D10 closed. |
