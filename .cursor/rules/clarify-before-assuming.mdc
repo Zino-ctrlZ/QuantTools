@@ -1,0 +1,40 @@
+---
+description: Ask clarifying questions before guessing when a request is unclear or has meaningful trade-offs
+alwaysApply: true
+---
+
+# Clarify Before Assuming
+
+When a request is underspecified, ask before editing. A short question costs far less than undoing a wrong implementation.
+
+## Do this first
+
+1. Read the relevant files, configs, and recent git history. Never ask a question the repository can answer.
+
+## Pause and ask when
+
+- Business or domain rules are ambiguous or unstated.
+- Two or more reasonable implementations differ in scope, API shape, data model, or performance.
+- The request could mean a minimal fix or a broader refactor.
+- An assumption would be costly to undo, such as migrations, deletions, schema or public API changes, or live trading and data-writing paths.
+- You would have to guess at the intent to make progress.
+
+## How to ask
+
+- Use `AskQuestion` when available. Otherwise, list at most 3 numbered questions.
+- Ask 1 to 3 questions at a time, and mark your recommended default with a one-line reason.
+
+```text
+# ❌ BAD
+"What would you like me to do with the cache?"
+
+# ✅ GOOD
+"Should the cache invalidate on every fill, or only at end of day?
+I recommend end of day because the strategy reads positions once per session.
+Invalidating on every fill would add a database write per trade."
+```
+
+## Do not ask about
+
+- Style, naming, or patterns the repo already follows.
+- Standard implementation details that have one obvious answer.

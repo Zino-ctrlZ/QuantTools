@@ -1,0 +1,26 @@
+---
+description: How to report event_driven pytest results — per-test engine vs harness, asserts, actual values
+alwaysApply: true
+---
+
+# Event-driven test results (Always-On when asked)
+
+When the user asks for test results, a test report, what passed, or an explanation of tests under `trade/tests/event_driven/` / the event-driven backtester:
+
+## Do this
+
+1. Prefer a readable HTML (or similarly scannable) report under `.sandbox/test_reports/` (gitignored), and open or link it.
+2. For **each individual test** (not just the file or suite), answer these three questions:
+
+   - Is this testing the **new engine** (`EventDrivenBacktest`) or only the **Simulator harness**?
+   - What **concrete asserts** define pass?
+   - What **actual values** did we get on the run?
+
+3. Do not ship a shallow pass/fail table as the main deliverable. Status chips are fine as a summary; the body must be the per-test walkthrough.
+4. Keep Test phase vs Code phase language separate if the user is also asking what is next.
+
+## Anti-patterns
+
+- Suite-only summaries (“19 passed”) with no per-test meaning
+- Treating harness cases B–G as proof of the event-driven engine
+- Omitting actual numbers when asserts are numeric
