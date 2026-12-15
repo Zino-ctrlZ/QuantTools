@@ -17,7 +17,7 @@ Processing Flow:
     3. Seed one flat business day before the first trade date.
     4. Build the actor crew (``PipelineSpec`` overrides or stock defaults).
     5. Create ``SignalDelayBag`` once; stock ``BookSignalSource`` schedules tplusn there.
-    6. Each day: REVALUE → SIGNALS (drain) → END_OF_DAY snapshot.
+    6. Each day: CORPORATE (no-op default) → REVALUE → SIGNALS (drain) → END_OF_DAY.
     7. Finalize: close leftovers, replace last row, build result.
 """
 
@@ -33,12 +33,14 @@ from trade.backtester_._strategy import StrategyBase
 from trade.backtester_.event_driven.adapters import BookSource, as_book
 from trade.backtester_.event_driven.actors.base import Actor, RunContext
 from trade.backtester_.event_driven.actors.broker import FillBroker
+from trade.backtester_.event_driven.actors.corporate import CorporateEventActor
 from trade.backtester_.event_driven.actors.guards import WipeoutGuard
 from trade.backtester_.event_driven.actors.order_planner import OrderPlanner
 from trade.backtester_.event_driven.actors.portfolio_manager import PortfolioManager
 from trade.backtester_.event_driven.actors.signal_source import BookSignalSource, StrategySync
 from trade.backtester_.event_driven.cash import SharedCash, build_shared_cash
 from trade.backtester_.event_driven.config import EngineConfig
+from trade.backtester_.event_driven.corporate import CorporateEventSource, NoCorporateEvents
 from trade.backtester_.event_driven.data import BacktestMarketData, MarketDataSource
 from trade.backtester_.event_driven.delay import SignalDelayBag
 from trade.backtester_.event_driven.enums import CloseReason, ErrorPolicy, Stage
@@ -59,7 +61,13 @@ from trade.helpers.helper import to_datetime
 
 logger = setup_logger(__name__)
 
-_STAGES: Tuple[Stage, ...] = (Stage.REVALUE, Stage.SIGNALS, Stage.SAFETY, Stage.END_OF_DAY)
+_STAGES: Tuple[Stage, ...] = (
+    Stage.CORPORATE,
+    Stage.REVALUE,
+    Stage.SIGNALS,
+    Stage.SAFETY,
+    Stage.END_OF_DAY,
+)
 
 
 def _fixed_children_from(source: BookSource) -> Optional[Dict[str, StrategyBase]]:
@@ -112,6 +120,7 @@ class EventDrivenBacktest:
         market_data_factory: Optional[
             Callable[[Mapping[StrategyKey, StrategyBase]], MarketDataSource]
         ] = None,
+        corporate_event_source: Optional[CorporateEventSource] = None,
     ) -> None:
         """Store book (or convertible source), config, and optional actor overrides.
 
@@ -131,6 +140,8 @@ class EventDrivenBacktest:
                 built (harness tests use this to copy strategy closes). When
                 both source and factory are None, ``BacktestMarketData`` builds
                 its default ``EquityTimeseriesSource``.
+            corporate_event_source: Optional corporate source. None →
+                ``NoCorporateEvents`` (empty; comprehensive handlers deferred).
         """
         if market_data_source is not None and market_data_factory is not None:
             raise ValueError("Pass only one of market_data_source or market_data_factory")
@@ -142,6 +153,11 @@ class EventDrivenBacktest:
         self.pipeline_spec = pipeline
         self._market_data_source = market_data_source
         self._market_data_factory = market_data_factory
+        self._corporate_event_source: CorporateEventSource = (
+            corporate_event_source
+            if corporate_event_source is not None
+            else NoCorporateEvents()
+        )
 
     def run(self) -> EventDrivenResult:
         """Walk the calendar through stages and return an EventDrivenResult.
@@ -356,7 +372,8 @@ class EventDrivenBacktest:
             )
             return spec.actors
 
-        ## Fixed Stage-1 order: revalue steward → signals → plan → fill → safety guard.
+        ## Corporate (no-op default) → revalue → signals → plan → fill → safety.
+        corporate: Actor = CorporateEventActor(self._corporate_event_source)
         manager: Actor = (
             spec.portfolio_manager
             if spec is not None and spec.portfolio_manager is not None
@@ -404,7 +421,7 @@ class EventDrivenBacktest:
         )
         guard: Actor = WipeoutGuard(view, wipeout_floor=self.config.wipeout_floor)
         extras = spec.extras if spec is not None else ()
-        actors = (manager, signal_source, planner, broker, guard) + tuple(extras)
+        actors = (corporate, manager, signal_source, planner, broker, guard) + tuple(extras)
         logger.info(
             "pipeline compose path=slots n=%s types=%s",
             len(actors),

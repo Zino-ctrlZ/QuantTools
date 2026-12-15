@@ -77,7 +77,7 @@ This plan builds in **thin vertical slices**. Each step ends with a working even
 | 3 | Book routing and wipeout | `BookRouting`, `WipeoutGuard` | Cases F–G acceptance |
 | 4 | Hardening (**foundation gate**) | Error policy, read-only view, determinism, two runs in one process, invariant loop, public API | A–G green; ruff clean; post-completion doc |
 | 4A | BacktestMarketData (stock data) | Lazy closes, split history, run-owned cache; chain_spot/spot switch; no StrategySync conversion | Loader acceptance 4A-1 to 4A-6; A–G unchanged |
-| 5 | Corporate events for stocks | Static source, stock handlers, price basis | Hand-built cases exact; A–G still match |
+| 5 | Corporate events for stocks | **Deferred** comprehensive handlers. **Shipped:** `NoCorporateEvents` + `CorporateEventActor` no-op at `CORPORATE` | Empty source; A–G unchanged; full stock/option corp later |
 | 6 | Converters and real corporate data | `as_book`, `DataManagerCorporateEvents` | Converted run equals hand-built run; known split and dividend found |
 | 7 | Data registry and option data | One run-owned option snapshot view shared by selection, execution, and review | Exact dated snapshots, registry substitution, and cache isolation |
 | 8 | Options: orders, fills, and review | Picker adapter, `OptionProduct`, `CashPerAsset`, persisted limits, and review adapter | Selection → sizing → fill → mark → review with exact cash, quantity, and date |
@@ -275,7 +275,7 @@ Unit tests: `test_scheduler.py` checks ordering by date, then priority, then seq
 **Decided (Option A, 2026-12-13)**
 
 - The `BacktestMarketData` owns accounting prices for a run. Fills and marks read it by **ticker + date**.
-- Default series is **`chain_spot`**. `EngineConfig.equity_price_series` switches the same accounting path to **`spot`**. One path either way; no conversion math.
+- Default series is **`spot`**. **`chain_spot` raises** until stock corporate events exist (AAPL check: spot continuous across splits; chain_spot jumps).
 - `equity_price_series` is frozen on `EngineConfig` after construction. `BacktestMarketData.price_series` is locked only between `begin_run` and `end_run`. Mid-run changes raise; before/after a run is allowed.
 - No `to_adjusted` and no price conversion at `StrategySync`. The book already has the prices strategies need. Sync receives the fill price as-is.
 - `load_strategy_bars` / `MarketData` stay for **calendar, bar index, and signals only**. They leave the fill and mark price path.
@@ -295,7 +295,7 @@ Unit tests: `test_scheduler.py` checks ordering by date, then priority, then seq
 
 **Tests**
 
-- 4A-1 Lazy loading; 4A-2 Split history; 4A-3 Switch selects series; 4A-4 Isolation; 4A-5 A–G parity with scripted chain_spot = strategy closes; 4A-6 Missing close → skip.
+- 4A-1 Lazy loading; 4A-2 Split history; 4A-3 chain_spot raises / spot supported; 4A-4 Isolation; 4A-5 A–G parity with scripted spot = strategy closes; 4A-6 Missing close → skip.
 
 **Done when:** the 4A tests pass, ruff is clean, and cases A to G are unchanged with scripted accounting.
 
@@ -303,14 +303,16 @@ Unit tests: `test_scheduler.py` checks ordering by date, then priority, then seq
 
 ## Step 5 — Corporate events for stocks
 
-**Acceptance tests written first:** `test_corporate_stock.py` has hand-built cases. A 2-for-1 split on a held position gives double the units, half the entry price and unchanged cost. A $0.50 dividend on 100 shares credits $50 with reason `DIVIDEND`. A cash merger force-closes at the cash price. A symbol change keeps the strategy key. A delisting closes at the last price.
+**Status: deferred 2026-12-14.** No corporate-event vendor for a full stock path; accounting defaults to `spot` so ordinary splits do not require qty scales. Come back when a source exists — see PLAN § deferred stock corporate events. Option **splits** and **special dividends** stay on the options timeline (Step 9), not this stock step.
+
+**Original acceptance (parked):** `test_corporate_stock.py` has hand-built cases. A 2-for-1 split on a held position gives double the units, half the entry price and unchanged cost. A $0.50 dividend on 100 shares credits $50 with reason `DIVIDEND`. A cash merger force-closes at the cash price. A symbol change keeps the strategy key. A delisting closes at the last price.
 
 **Build (by concern)**
 
 | Concern | Asset | Born in this step |
 |---------|-------|-------------------|
 | Records | `SplitEvent`, `DividendEvent`, `StockDividendEvent`, `MergerEvent`, `SymbolChangeEvent`, `DelistingEvent` (spin-off waits until it is supported). `QuantityScale`, `CashCredit`, `InstrumentSwap`, `ForcedClose`. `CorporateActionRecord`. Each checks its own numbers after the type check. | All of these |
-| Price basis (D10, closed Option A) | Fills/marks use `chain_spot` by default; switch to `spot` via frozen `equity_price_series`. Same accounting math; no StrategySync conversion. | Closed in Step 4A |
+| Price basis (D10 revised) | Fills/marks default to `spot`; `chain_spot` blocked until stock corporate events. | Revised 2026-12-14 |
 | Sources | `NoCorporateEvents` (default) and `StaticCorporateEvents`. The base class is extracted now, because there are two. | `CorporateEventSource` |
 | Handlers | One function per event type for stocks, in a dict registry keyed by event type. Unsupported events follow `UnsupportedEventPolicy`. | `UnsupportedEventPolicy` |
 | Actor | `CorporateEventActor` at a new `CORPORATE` stage, **before** `REVALUE`. It emits `CorporateAdjustmentEvent` (priority 0). `Portfolio.apply_adjustment` applies it, and `StrategySync` is told about forced closes. | `Stage.CORPORATE`, `CorporateAdjustmentEvent`, `CashReason.DIVIDEND`, `CashReason.MERGER_PROCEEDS`, `CloseReason.CORPORATE` |

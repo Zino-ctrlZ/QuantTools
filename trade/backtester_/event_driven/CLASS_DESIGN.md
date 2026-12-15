@@ -36,7 +36,7 @@ Long-only: an option LONG thesis buys a call package and a SHORT thesis buys a p
 | Type tooling | No mypy. **ruff** plus runtime validation mixins (`typeguard`) |
 | Relation to Simulator | Different engine (event-driven). Not a replacement |
 | Corporate date meaning and dividend cash timing | Decide later (evidence leans ex-date) |
-| Data loading | A `BacktestMarketData` owns accounting closes for a run (default `chain_spot`, switchable to `spot`). Signal bars come from `load_strategy_bars` → `MarketData`. Option snapshots are run-owned, load on demand, and are shared by selection, execution and review. |
+| Data loading | A `BacktestMarketData` owns accounting closes for a run (default `spot`; `chain_spot` blocked until stock corporate events). Signal bars come from `load_strategy_bars` → `MarketData`. Option snapshots are run-owned, load on demand, and are shared by selection, execution and review. |
 | Actor customization | Pass `PipelineSpec` with **ready** role instances (or zero-arg callables resolved in `__post_init__`). Role bases type the slots. `actors=` replaces the whole crew. No `ActorDeps`. Live/runtime seams beyond actors: see `LIVE_EXTENSION.md` |
 
 ---
@@ -88,7 +88,7 @@ The `EventScheduler` is the ordered to-do list. Events are processed by `(dateti
 
 ### Data loading
 
-The `BacktestMarketData` owns accounting closes and split factors for fills, marks, corporate events and rates. Step 4A builds its stock side on a `MarketDataSource` ABC (`EquityTimeseriesSource` by default; scripted sources in tests). `EquityPriceSeries` chooses `chain_spot` or `spot` for a run: locked between `begin_run` and `end_run`, free to change before or after. Step 7 adds lazy option snapshots from existing providers, with isolated derived state per run.
+The `BacktestMarketData` owns accounting closes and split factors for fills, marks, and later rates. Step 4A builds its stock side on a `MarketDataSource` ABC (`EquityTimeseriesSource` by default; scripted sources in tests). Default series is `spot`. `chain_spot` raises until stock corporate events exist. Series is locked between `begin_run` and `end_run`. Step 7 adds lazy option snapshots from existing providers, with isolated derived state per run.
 
 | Class | Role |
 |---|---|
