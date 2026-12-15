@@ -26,7 +26,7 @@ from trade.backtester_.data import PTDataset
 from trade.backtester_.event_driven.data import ScriptedMarketDataSource
 
 ## Harness default: copy strategy closes into both chain_spot and spot so A–G
-## parity stays on the old fill numbers after accounting leaves strategy bars.
+## parity stays on the old fill numbers. Production accounting uses spot only.
 SCRIPT_ACCOUNTING_FACTORY = ScriptedMarketDataSource.from_strategies
 
 

@@ -19,6 +19,7 @@ from trade.backtester_.event_driven.enums import (
     EquityPriceSeries,
     ErrorPolicy,
     MissingMarkPolicy,
+    require_supported_equity_price_series,
 )
 from trade.backtester_.simulator.core import BuyingPowerPolicy
 
@@ -88,11 +89,13 @@ class EngineConfig(FrozenBaseConfig):
         description="Carry last mark forward with a warning (default) or raise when a held key has no bar.",
     )
     equity_price_series: EquityPriceSeries = Field(
-        default=EquityPriceSeries.CHAIN_SPOT,
+        default=EquityPriceSeries.SPOT,
         description=(
-            "Equity close series for fills and marks. Default chain_spot; set spot "
-            "to use equity spot closes instead. Frozen after construction — "
-            "reassignment raises; build a new EngineConfig instead."
+            "Equity close series for fills and marks. Default spot (continuous "
+            "across ordinary splits with current auto-adjusted closes). "
+            "chain_spot raises until stock corporate events are implemented. "
+            "Frozen after construction — reassignment raises; build a new "
+            "EngineConfig instead."
         ),
     )
 
@@ -101,6 +104,7 @@ class EngineConfig(FrozenBaseConfig):
 
         Raises:
             ValueError: If sizing, capital, or cost fields are invalid.
+            NotImplementedError: If ``equity_price_series`` is ``chain_spot``.
         """
         super().__post_init__()
         if self.initial_cash <= 0:
@@ -115,3 +119,4 @@ class EngineConfig(FrozenBaseConfig):
             raise ValueError("commission_pct and slippage_pct must be >= 0")
         if self.min_cash is not None and self.min_cash < 0:
             raise ValueError("min_cash must be >= 0 when set")
+        require_supported_equity_price_series(self.equity_price_series)

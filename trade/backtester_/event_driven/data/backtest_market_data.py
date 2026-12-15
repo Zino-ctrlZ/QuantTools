@@ -21,7 +21,10 @@ from typing import ClassVar, Dict, Optional, Tuple
 import pandas as pd
 
 from trade.backtester_.event_driven.data.source import EquityTimeseriesSource, MarketDataSource
-from trade.backtester_.event_driven.enums import EquityPriceSeries
+from trade.backtester_.event_driven.enums import (
+    EquityPriceSeries,
+    require_supported_equity_price_series,
+)
 from trade.helpers.Logging import setup_logger
 from trade.helpers.helper import to_datetime
 
@@ -51,7 +54,7 @@ class BacktestMarketData:
         self,
         source: Optional[MarketDataSource] = None,
         *,
-        price_series: EquityPriceSeries = EquityPriceSeries.CHAIN_SPOT,
+        price_series: EquityPriceSeries = EquityPriceSeries.SPOT,
         start: Optional[str] = None,
         end: Optional[str] = None,
     ) -> None:
@@ -60,13 +63,18 @@ class BacktestMarketData:
         When ``source`` is omitted, an ``EquityTimeseriesSource`` is created for
         the optional ``start``/``end`` window. Pass a scripted (or other) source
         only when the caller owns the data path. The object starts unlocked.
+        ``CHAIN_SPOT`` is rejected until stock corporate events exist.
 
         Args:
             source: Optional concrete ``MarketDataSource``. None → equity default.
             price_series: Which equity close family fills and marks use.
             start: Optional window start for the default equity source.
             end: Optional window end for the default equity source.
+
+        Raises:
+            NotImplementedError: When ``price_series`` is ``CHAIN_SPOT``.
         """
+        require_supported_equity_price_series(price_series)
         ## Unlocked until the engine calls begin_run for the calendar walk.
         locked: bool = False
         close_cache: Dict[Tuple[str, pd.Timestamp], Optional[float]] = {}
@@ -135,6 +143,7 @@ class BacktestMarketData:
                 "Cannot change BacktestMarketData.price_series during a run; "
                 "call end_run first or use a new BacktestMarketData for the next run."
             )
+        require_supported_equity_price_series(value)
         if value != self._price_series:
             object.__setattr__(self, "_price_series", value)
             self._close_cache.clear()

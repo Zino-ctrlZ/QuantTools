@@ -52,12 +52,14 @@ class PositionEffect(Enum):
 class Stage(str, Enum):
     """Ordered stages inside one trading day.
 
+    CORPORATE: Apply due corporate actions (no-op with ``NoCorporateEvents``).
     REVALUE: Mark open positions to today's close before trading.
     SIGNALS: Ask strategies what to do; turn decisions into events.
     SAFETY: Run circuit breakers such as ``WipeoutGuard``.
     END_OF_DAY: Check the books and save the daily snapshot.
     """
 
+    CORPORATE = "corporate"
     REVALUE = "revalue"
     SIGNALS = "signals"
     SAFETY = "safety"
@@ -81,10 +83,36 @@ class MissingMarkPolicy(str, Enum):
 class EquityPriceSeries(str, Enum):
     """Which equity close series fills and marks use for the whole run.
 
-    Quantity, marks, and equity use the same formulas either way. This enum only
-    chooses which close number is fed in. There is no conversion between the two
-    series and no StrategySync price transform.
+    Default production path is ``SPOT``. With current yfinance auto-adjusted
+    closes, ``SPOT`` is continuous across ordinary splits, so stock accounting
+    can run without stock corporate-event handlers. ``CHAIN_SPOT`` multiplies by
+    ``split_factor`` and jumps at splits; it is blocked until stock corporate
+    events exist (see PLAN deferred stock corporate section).
+
+    There is no StrategySync price transform between the two series.
     """
 
     CHAIN_SPOT = "chain_spot"
     SPOT = "spot"
+
+
+## Raised when a run asks for chain_spot before stock corporate events exist.
+CHAIN_SPOT_REQUIRES_STOCK_CORPORATE_EVENTS = (
+    "equity_price_series=chain_spot is not available: stock corporate events "
+    "(splits/dividends on the stock path) are not implemented yet. Use spot "
+    "(the default), which stays continuous across ordinary splits with current "
+    "auto-adjusted equity closes. See PLAN § deferred stock corporate events."
+)
+
+
+def require_supported_equity_price_series(series: EquityPriceSeries) -> None:
+    """Reject ``CHAIN_SPOT`` until stock corporate events are implemented.
+
+    Args:
+        series: Requested equity close family.
+
+    Raises:
+        NotImplementedError: When ``series`` is ``CHAIN_SPOT``.
+    """
+    if series is EquityPriceSeries.CHAIN_SPOT:
+        raise NotImplementedError(CHAIN_SPOT_REQUIRES_STOCK_CORPORATE_EVENTS)
