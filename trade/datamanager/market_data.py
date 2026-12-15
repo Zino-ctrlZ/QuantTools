@@ -683,13 +683,23 @@ class MarketTimeseries:
     def _load_split_factor_into_cache(self, sym: str, start: str, *args, **kwargs) -> pd.DataFrame | None:
         """Load split factor timeseries for a symbol into the cache.
 
-        Extracts split factors from chain spot data and stores in the split_factor cache.
-        Split factors are cumulative multipliers for historical price adjustment. Skips
-        today check since splits don't change intraday.
+        Copies the ``split_factor`` column out of the equity frame already stored under
+        the chain-spot cache. That column is built from the vendor's ``split_ratio``
+        series when the equity frame is downloaded. There is no separate split-factor
+        vendor call. Skips the today check because splits do not change intraday.
 
         Args:
             sym: Stock ticker symbol (e.g., "AAPL", "MSFT").
             start: Start date string (YYYY-MM-DD format). End date uses instance _end.
+
+        Returns:
+            The split-factor series after it has been cached, or None when sanitization
+            rejects the series.
+
+        Raises:
+            YFinanceEmptyData: When there is no chain-spot frame for ``sym``, or when that
+                frame has no ``split_factor`` column. A missing ticker has no split factor
+                to return, so this path raises instead of inventing a placeholder.
 
         Examples:
             >>> mts = MarketTimeseries()
@@ -699,8 +709,16 @@ class MarketTimeseries:
         try:
             chain_spot = self._load_chain_spot_into_cache(sym, start, self._end)
             chain_spot = _extract_data(chain_spot)
-            # if isinstance(chain_spot, _CachedData) or chain_spot.__class__.__name__ == "_CachedData":
-            #     chain_spot = chain_spot.data
+            ## Split factor is a column on the equity frame cached as chain_spot. Without
+            ## that frame there is nothing real to return for this symbol.
+            if chain_spot is None:
+                raise YFinanceEmptyData(
+                    f"Cannot load split factor for {sym}: chain_spot data is missing."
+                )
+            if not isinstance(chain_spot, pd.DataFrame) or "split_factor" not in chain_spot.columns:
+                raise YFinanceEmptyData(
+                    f"Cannot load split factor for {sym}: chain_spot frame has no split_factor column."
+                )
 
             split_factor = chain_spot["split_factor"]
             split_factor = self._sanitize_market_factor_for_cache(
@@ -720,8 +738,8 @@ class MarketTimeseries:
             logger.info("Loaded split factor data for symbol %s into cache.", sym)
             return split_factor
         except YFinanceEmptyData:
-            logger.warning("No split factor data found for symbol %s from data source. Will skip caching.", sym)
-            return None
+            logger.warning("No split factor data found for symbol %s from data source.", sym)
+            raise
 
     def _clip_to_date_range(
         self, df: pd.DataFrame | pd.Series, start: str, end: str, *args, **kwargs
