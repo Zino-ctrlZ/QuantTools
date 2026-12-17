@@ -11,7 +11,7 @@ from typing import Iterator, List
 from trade.backtester_.event_driven.actors.base import RunContext
 from trade.backtester_.event_driven.delay import PendingSignal
 from trade.backtester_.event_driven.enums import PositionEffect
-from trade.backtester_.event_driven.events import Event, SignalEvent
+from trade.backtester_.event_driven.events import SignalEvent
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.routing.base import SignalRouting
 from trade.helpers.Logging import setup_logger
@@ -34,7 +34,7 @@ class DirectRouting(SignalRouting):
         self,
         items: List[PendingSignal],
         ctx: RunContext,
-    ) -> Iterator[Event]:
+    ) -> Iterator[SignalEvent]:
         """Yield ``SignalEvent``s for closes first, then opens.
 
         Args:

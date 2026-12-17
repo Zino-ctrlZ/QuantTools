@@ -11,7 +11,7 @@ from typing import Iterator, List
 
 from trade.backtester_.event_driven.actors.base import RunContext
 from trade.backtester_.event_driven.delay import PendingSignal
-from trade.backtester_.event_driven.events import Event
+from trade.backtester_.event_driven.events import SignalEvent
 
 
 class SignalRouting(ABC):
@@ -22,7 +22,7 @@ class SignalRouting(ABC):
         self,
         items: List[PendingSignal],
         ctx: RunContext,
-    ) -> Iterator[Event]:
+    ) -> Iterator[SignalEvent]:
         """Yield approved ``SignalEvent``s for ``items`` (closes before opens).
 
         Args:

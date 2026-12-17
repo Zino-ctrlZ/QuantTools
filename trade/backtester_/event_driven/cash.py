@@ -44,7 +44,10 @@ def cash_flow(
         direction: Buy or sell (``FillDirection``).
         quantity: Absolute units filled (always positive).
         price: Fill price per unit.
-        contract_size: Multiplier on notional (stocks default to 1).
+        contract_size: Multiplier on notional. Stocks use 1. Option premiums
+            from ``OptionTimeseriesSource`` are already per-contract dollars
+            (``CONTRACT_MULTIPLIER`` applied at the source), so option fills
+            also pass 1 — do not scale again here.
 
     Returns:
         Signed dollars to add to the cash ledger (negative for buys).

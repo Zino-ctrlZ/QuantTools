@@ -301,7 +301,14 @@ class Portfolio:
             raise PortfolioInvariantError(f"already open: {key}")
         if fill.quantity <= 0:
             raise PortfolioInvariantError("open quantity must be positive")
-        flow = cash_flow(FillDirection.BUY, fill.quantity, fill.price)
+        ## contract_size=1: option premiums are already per-contract dollars from
+        ## OptionTimeseriesSource (CONTRACT_MULTIPLIER applied once at the source).
+        flow = cash_flow(
+            FillDirection.BUY,
+            fill.quantity,
+            fill.price,
+            contract_size=1.0,
+        )
         self._cash.apply_cash_flow(
             flow, date=fill.datetime, reason=CashReason.FILL_BUY, strategy_key=str(key)
         )
@@ -354,7 +361,13 @@ class Portfolio:
         if fill.quantity <= 0:
             raise PortfolioInvariantError("close quantity must be positive")
         ## Always close the full lot on this path.
-        flow = cash_flow(FillDirection.SELL, pos.units, fill.price)
+        ## Same contract_size rule as open (scaled option premiums → size 1).
+        flow = cash_flow(
+            FillDirection.SELL,
+            pos.units,
+            fill.price,
+            contract_size=1.0,
+        )
         self._cash.apply_cash_flow(
             flow, date=fill.datetime, reason=CashReason.FILL_SELL, strategy_key=str(key)
         )

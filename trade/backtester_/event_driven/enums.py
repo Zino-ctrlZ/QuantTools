@@ -12,14 +12,49 @@ Core Enums:
     PositionEffect: Open or close intent on a signal or order.
     EventTypes: Kind tag for event records (not day-loop ``Stage``).
     SignalTypes: Long / short / close signal vocabulary.
+    Product: Stock vs options sleeve for instrument resolve.
+    ResultsEnum: Picker / selection outcome codes (EVD twin).
     Stage: Day-loop stages for actors.
     EquityPriceSeries: Close family for fills and marks (Step 4A).
+    OptionUsePrice: Option quote field for fills and marks (close/bid/ask/mid).
     ErrorPolicy / MissingMarkPolicy: Hardening policies (Step 4).
 """
 
 from __future__ import annotations
 
 from enum import Enum
+
+
+class Product(str, Enum):
+    """Which instrument family RiskManager resolves on open.
+
+    Config / sleeve chooses this — not the signal. ``STOCK`` uses equity
+    ``TradeID``; ``OPTIONS`` asks the order picker for a package id.
+    """
+
+    STOCK = "stock"
+    OPTIONS = "options"
+
+
+class ResultsEnum(str, Enum):
+    """Picker / selection outcome codes.
+
+    Twin of EventDriven ``ResultsEnum``. Cleaned ``Order.result`` uses these;
+    RiskManager treats only ``SUCCESSFUL`` as an openable package.
+    """
+
+    SUCCESSFUL = "SUCCESSFUL"
+    MONEYNESS_TOO_TIGHT = "MONEYNESS_TOO_TIGHT"
+    NO_ORDERS = "NO_ORDERS"
+    UNSUCCESSFUL = "UNSUCCESSFUL"
+    IS_HOLIDAY = "IS_HOLIDAY"
+    UNAVAILABLE_CONTRACT = "NO LISTED CONTRACTS"
+    MAX_PRICE_TOO_LOW = "MAX_PRICE_TOO_LOW"
+    TOO_ILLIQUID = "TOO_ILLIQUID"
+    NO_TRADED_CLOSE = "NO_TRADED_CLOSE"
+    IS_WEEKEND = "IS_WEEKEND"
+    NO_CONTRACTS_FOUND = "NO_CONTRACTS_FOUND"
+    POSITION_SIZE_ZERO = "POSITION_SIZE_ZERO"
 
 
 class CashReason(str, Enum):
@@ -131,6 +166,20 @@ class EquityPriceSeries(str, Enum):
 
     CHAIN_SPOT = "chain_spot"
     SPOT = "spot"
+
+
+class OptionUsePrice(str, Enum):
+    """Which option quote field fills and marks use for the run.
+
+    Stamped onto package AtTime as ``use_price`` and honored by
+    ``AtTimeBase.get_price`` and the option source fast ``close`` path.
+    Default ``MIDPOINT`` matches legacy ``OptionPriceConfig``.
+    """
+
+    CLOSE = "close"
+    BID = "bid"
+    ASK = "ask"
+    MIDPOINT = "midpoint"
 
 
 ## Raised when a run asks for chain_spot before stock corporate events exist.

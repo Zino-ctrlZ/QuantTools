@@ -13,7 +13,7 @@ import pytest
 
 from trade.backtester_._strategy import StrategyBase
 from trade.backtester_.event_driven import EngineConfig, ErrorPolicy, EventDrivenBacktest
-from trade.backtester_.event_driven.data import BacktestMarketData, ScriptedMarketDataSource
+from trade.backtester_.event_driven.data import BacktestMarketData, ScriptedEquityMarketDataSource
 from trade.backtester_.event_driven.enums import EquityPriceSeries
 from trade.tests.event_driven.cases import (
     CaseBundle,
@@ -46,7 +46,7 @@ def test_4a1_lazy_loading_untouched_ticker_never_reaches_source() -> None:
     """4A-1: A ticker with no close or split lookup never appears in the touch log."""
     frames = _split_fixture_frames()
     frames["BBB"] = frames["AAA"].copy()
-    source = ScriptedMarketDataSource(frames)
+    source = ScriptedEquityMarketDataSource(frames)
     bmd = BacktestMarketData(source, price_series=EquityPriceSeries.SPOT)
 
     assert bmd.close("AAA", pd.Timestamp("2020-01-02")) == 100.0
@@ -56,7 +56,7 @@ def test_4a1_lazy_loading_untouched_ticker_never_reaches_source() -> None:
 
 def test_4a2_split_history_on_scripted_two_for_one() -> None:
     """4A-2: Split factor and closes are correct on both sides of the split date."""
-    source = ScriptedMarketDataSource(_split_fixture_frames())
+    source = ScriptedEquityMarketDataSource(_split_fixture_frames())
     bmd = BacktestMarketData(source, price_series=EquityPriceSeries.SPOT)
 
     assert bmd.split_factor("AAA", pd.Timestamp("2020-01-02")) == 2.0
@@ -68,7 +68,7 @@ def test_4a2_split_history_on_scripted_two_for_one() -> None:
 def test_4a3_chain_spot_raises_until_stock_corporate_events() -> None:
     """4A-3: chain_spot is blocked; spot is the supported accounting series."""
     idx = pd.to_datetime(["2020-01-02", "2020-01-03"])
-    source = ScriptedMarketDataSource(
+    source = ScriptedEquityMarketDataSource(
         {
             "AAA": pd.DataFrame(
                 {"chain_spot": [10.0, 11.0], "spot": [20.0, 22.0], "split_factor": [1.0, 1.0]},
@@ -92,10 +92,10 @@ def test_4a3_chain_spot_raises_until_stock_corporate_events() -> None:
 def test_4a4_isolation_two_runs_do_not_share_prices() -> None:
     """4A-4: Two BacktestMarketData instances with different sources stay isolated."""
     idx = pd.to_datetime(["2020-01-02"])
-    source_a = ScriptedMarketDataSource(
+    source_a = ScriptedEquityMarketDataSource(
         {"AAA": pd.DataFrame({"chain_spot": [1.0], "spot": [1.0], "split_factor": [1.0]}, index=idx)}
     )
-    source_b = ScriptedMarketDataSource(
+    source_b = ScriptedEquityMarketDataSource(
         {"AAA": pd.DataFrame({"chain_spot": [9.0], "spot": [9.0], "split_factor": [1.0]}, index=idx)}
     )
     a = BacktestMarketData(source_a, price_series=EquityPriceSeries.SPOT)
@@ -133,7 +133,7 @@ def test_equity_price_series_frozen_on_engine_config() -> None:
 def test_backtest_market_data_locks_price_series_only_during_run() -> None:
     """BacktestMarketData allows supported series changes before/after a run, not mid-run."""
     idx = pd.to_datetime(["2020-01-02"])
-    source = ScriptedMarketDataSource(
+    source = ScriptedEquityMarketDataSource(
         {"AAA": pd.DataFrame({"chain_spot": [1.0], "spot": [2.0], "split_factor": [1.0]}, index=idx)}
     )
     bmd = BacktestMarketData(source, price_series=EquityPriceSeries.SPOT)
@@ -218,10 +218,10 @@ def test_4a5_case_a_matches_prior_strategy_bar_path() -> None:
     assert_close_results(ed, sim)
 
 
-def _missing_close_source() -> ScriptedMarketDataSource:
+def _missing_close_source() -> ScriptedEquityMarketDataSource:
     """Scripted source that has no price on the strategy's first open bar."""
     idx = pd.to_datetime(["2020-01-03", "2020-01-06"])  ## skips first bar date
-    return ScriptedMarketDataSource(
+    return ScriptedEquityMarketDataSource(
         {
             "TEST": pd.DataFrame(
                 {"chain_spot": [110.0, 99.0], "spot": [110.0, 99.0], "split_factor": [1.0, 1.0]},

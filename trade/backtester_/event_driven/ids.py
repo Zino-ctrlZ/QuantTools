@@ -12,7 +12,7 @@ Core Types:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -149,21 +149,48 @@ class TradeID(str):
         &L:EQ:{TICKER}   or   &S:EQ:{TICKER}
 
     ``StrategyKey`` remains the portfolio slot; ``TradeID`` is what is held.
+
+    Identical id strings share one interned instance (``__new__``). Parsed
+    ``meta`` / ``legs`` and derived ``is_equity`` / ``equity_ticker`` are set
+    once at construction.
     """
 
-    __slots__ = ("meta", "legs")
+    __slots__ = ("meta", "legs", "is_equity", "equity_ticker", "_ready")
+
+    ## Process-wide intern map: same id string → same TradeID instance.
+    # ponytail: unbounded process cache; bound/LRU if distinct ids grow huge
+    _intern: ClassVar[Dict[str, "TradeID"]] = {}
 
     def __new__(cls, trade_id: str) -> "TradeID":
-        """Create the string instance."""
-        return super().__new__(cls, trade_id)
-
-    def __init__(self, trade_id: str) -> None:
-        """Parse legs into ``meta`` and ``legs``.
+        """Return the interned ``TradeID`` for this exact id string.
 
         Args:
-            trade_id: Full trade id string.
+            trade_id: Full trade id string (already ``&L:`` / ``&S:`` form).
+
+        Returns:
+            Existing interned instance when present; otherwise a new one.
         """
-        self.meta, self.legs = parse_trade_id_parts(trade_id)
+        raw = str(trade_id)
+        cached = cls._intern.get(raw)
+        if cached is not None:
+            return cached
+        inst = super().__new__(cls, raw)
+        cls._intern[raw] = inst
+        return inst
+
+    def __init__(self, trade_id: str) -> None:
+        """Parse legs once; skip when ``__new__`` returned an interned instance.
+
+        Args:
+            trade_id: Full trade id string (ignored when already initialized).
+        """
+        ## Python still calls __init__ when __new__ returns an existing instance.
+        if getattr(self, "_ready", False):
+            return
+        self.meta, self.legs = parse_trade_id_parts(str(self))
+        self.is_equity = self._derive_is_equity()
+        self.equity_ticker = self._derive_equity_ticker()
+        self._ready = True
 
     def __repr__(self) -> str:
         """Developer-facing representation."""
@@ -178,7 +205,7 @@ class TradeID(str):
             short: When True, use ``&S:EQ:…``; otherwise ``&L:EQ:…``.
 
         Returns:
-            Parsed ``TradeID``.
+            A parsed (and interned) ``TradeID``.
         """
         side = "S" if short else "L"
         symbol = str(ticker).strip().upper()
@@ -186,8 +213,7 @@ class TradeID(str):
             raise ValueError("ticker must be non-empty")
         return TradeID(f"&{side}:{EQUITY_LEG_PREFIX}{symbol}")
 
-    @property
-    def is_equity(self) -> bool:
+    def _derive_is_equity(self) -> bool:
         """True when every leg is an equity ``EQ:`` leg."""
         for group in self.meta.values():
             for leg in group:
@@ -195,8 +221,7 @@ class TradeID(str):
                     return False
         return bool(self.meta["L"] or self.meta["S"])
 
-    @property
-    def equity_ticker(self) -> Optional[str]:
+    def _derive_equity_ticker(self) -> Optional[str]:
         """Ticker when this is a single-leg equity id; otherwise None."""
         longs = self.meta.get("L") or []
         shorts = self.meta.get("S") or []
@@ -206,6 +231,18 @@ class TradeID(str):
         if isinstance(leg, dict) and leg.get("asset") == "equity":
             return str(leg["ticker"])
         return None
+
+    @property
+    def option_leg_count(self) -> int:
+        """Number of non-equity option legs in this package.
+
+        Used for per-leg commission on option fills. Equity-only ids return 0.
+        """
+        return sum(
+            1
+            for _side, token in self.legs
+            if not str(token).upper().startswith(EQUITY_LEG_PREFIX)
+        )
 
 
 __all__ = [

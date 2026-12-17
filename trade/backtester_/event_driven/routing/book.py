@@ -27,7 +27,7 @@ from trade.backtester_.event_driven.actors.base import RunContext
 from trade.backtester_.event_driven.cash import SharedCash
 from trade.backtester_.event_driven.delay import PendingSignal
 from trade.backtester_.event_driven.enums import PositionEffect
-from trade.backtester_.event_driven.events import Event, SignalEvent
+from trade.backtester_.event_driven.events import SignalEvent
 from trade.backtester_.event_driven.ids import SignalID, StrategyKey
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.portfolio import Portfolio
@@ -81,7 +81,7 @@ class BookRouting(SignalRouting):
         self,
         items: List[PendingSignal],
         ctx: RunContext,
-    ) -> Iterator[Event]:
+    ) -> Iterator[SignalEvent]:
         """Approve closes, rank opens, then yield approved opens one by one.
 
         Args:
@@ -108,7 +108,7 @@ class BookRouting(SignalRouting):
         self,
         items: List[PendingSignal],
         ctx: RunContext,
-    ) -> Iterator[Event]:
+    ) -> Iterator[SignalEvent]:
         """Ask the book to approve each close and yield survivors."""
         book_name = type(self._book).__name__
         for item in items:
@@ -157,7 +157,7 @@ class BookRouting(SignalRouting):
         self,
         items: List[PendingSignal],
         ctx: RunContext,
-    ) -> Iterator[Event]:
+    ) -> Iterator[SignalEvent]:
         """Build open candidates, let the book rank and approve, then yield one by one."""
         opens: Dict[StrategyKey, PendingSignal] = {}
         for item in items:
