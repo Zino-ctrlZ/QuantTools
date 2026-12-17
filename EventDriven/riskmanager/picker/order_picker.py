@@ -127,7 +127,16 @@ class OrderPicker:
         preset_order = self.preset_orders.get(signal_id, None)
         if preset_order and preset_order["date"] == to_datetime(date, format="%Y-%m-%d").date():
             _, legs = parse_position_id(preset_order["trade_id"])
-            data = _order_formatting(trade_id=preset_order["trade_id"], legs=legs, close=preset_order["close_price"])
+            ## Presets are long by default; register_preset_order may stamp dir.
+            dir_ = str(preset_order.get("dir", "long")).lower()
+            if dir_ not in ("long", "short"):
+                dir_ = "long"
+            data = _order_formatting(
+                trade_id=preset_order["trade_id"],
+                legs=legs,
+                close=preset_order["close_price"],
+                dir=dir_,
+            )
             return {
                 "result": ResultsEnum.SUCCESSFUL.value,
                 "data": data,
