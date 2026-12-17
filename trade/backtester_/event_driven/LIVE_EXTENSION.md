@@ -8,7 +8,7 @@ Minimal compatibility today: **role bases** + **`PipelineSpec`** with ready acto
 - Each core job has a role base (typed slots only — no deps bag):
   - `PortfolioManagerBase` → default `PortfolioManager`
   - `SignalSourceBase` → default `BookSignalSource`
-  - `OrderPlannerBase` → default `OrderPlanner`
+  - `RiskManagerBase` → default `RiskManager` (stock planner helper inside the subpackage)
   - `BrokerBase` → default `FillBroker`
 - Slot value = **initialized** role instance, or a **zero-arg callable** that returns one (resolved in `PipelineSpec.__post_init__`).
 - Omitted slots (`None`) keep the engine’s stock default for that role.

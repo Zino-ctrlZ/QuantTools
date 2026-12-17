@@ -1,9 +1,9 @@
 # `event_driven` — Redesign Plan
 
 > **Living document.** Update the progress tracker (§1.11), the decision list (§1.12) and the changelog (Part 2, §M) in the same change as the code they describe.
-> Last updated: 2026-12-14 (revision 13) · Status: stock foundation in progress. Pre-7 type merge done (D1 re-export live). Step 4A done; D10 spot default. Step 5 stock corporate deferred. Steps 7–9 specify the planned options build.
+> Last updated: 2026-12-15 (revision 21) · Status: Step 7 closed (scripted 1–6 / 7A–7C + real OptionTimeseriesSource 7.1–7.6). Step 8 next. Step 5 stock corporate deferred.
 >
-> Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md). Step-by-step build checklist: [`audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md`](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md).
+> Companion: high-level class map in [`CLASS_DESIGN.md`](CLASS_DESIGN.md). Step 8 parts guide: [`STEP8.md`](STEP8.md). Step-by-step build checklist: [`audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md`](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md).
 >
 > The [Steps 7–9 implementation contract](../../../audits/2026-12-04/event-driven-build-2026-12-04/fix-checklist.md#steps-79--implementation-contract-for-the-legacy-options-path) is the reference for option behavior and acceptance. Types live here; legacy sizers are deferred; `Simulator` remains a separate engine.
 
@@ -235,7 +235,7 @@ The [audit checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/f
 | 4A | BacktestMarketData (stock data) | Lazy closes, split history, run-owned cache; `chain_spot`/`spot` switch; no StrategySync conversion |
 | 5 | Stock corporate events | **Deferred** (no vendor; see § deferred stock corporate). Next stock work skips to converters / options path. |
 | 6 | Strategy conversion and corporate data | Converted book and known split/dividend |
-| 7 | Data registry and run-owned option snapshots | 7A–7C: loader substitution, exact snapshots, cache isolation |
+| 7 | Data registry and run-owned option snapshots | **Done** — 7A–7C scripted + real ``OptionTimeseriesSource`` (load/AtTime/close, ``OptionUsePrice``, BMD default, engine window, isolation) |
 | 8 | Option selection, sizing, fills and review | 8A–8E: end-to-end cash, quantity, timing and review |
 | 9 | Option rolls, corporate policy and expiry | 9A–9D: linked outcomes, failure paths and forced-exit precedence |
 | 10 | Reporting and comparison | Document expected differences from legacy backtests |
@@ -599,3 +599,4 @@ The [Steps 7–9 checklist](../../../audits/2026-12-04/event-driven-build-2026-1
 | 2026-12-13 | Revision 11: Step 4A Option A shipped. Fills/marks read `BacktestMarketData` (`chain_spot` default, switchable to `spot`). `load_strategy_bars` for calendar/bar index/signals only. No StrategySync conversion. `EquityPriceSeries` frozen on config; run-scoped lock on `BacktestMarketData`. D10 closed. |
 | 2026-12-14 | Revision 12: D10 revised after AAPL check — default `spot`; `chain_spot` raises until stock corporate events. Step 5 stock corporate deferred; option special-div/split remain on the options timeline. |
 | 2026-12-14 | Revision 13 (Pre-7): Canonical shared types in this package (`FillDirection` replaces local `Direction`; `TradeID` + `EQ:` equity legs; `EventTypes` / `SignalTypes`). `EventDriven.types` re-exports. Stock fills/positions store `trade_id`. |
+| 2026-12-15 | Revision 21: Step 7 real option path closed. ``OptionTimeseriesSource`` loads via ``load_position_data_new``, maps AtTime, fast close, ``OptionUsePrice`` on ``EngineConfig``/BMD. BMD builds default option source; engine passes calendar window + use_price on all market-data paths. Isolation tests for stubbed adapters; shared disk option/position caches remain intentional. |

@@ -79,7 +79,7 @@ The `EventScheduler` is the ordered to-do list. Events are processed by `(dateti
 |---|---|
 | `EventDrivenBacktest` | Builds the pieces, runs the day stages, returns the result |
 | `PipelineSpec` | Ready actor overrides per role (instance or zero-arg callable → instance in `__post_init__`), or full `actors` tuple. Omitted slots use stock defaults built in `run` |
-| Role bases | `PortfolioManagerBase`, `SignalSourceBase`, `OrderPlannerBase`, `BrokerBase` — typed slots; stock defaults subclass them |
+| Role bases | `PortfolioManagerBase`, `SignalSourceBase`, `RiskManagerBase`, `BrokerBase` — typed slots; stock defaults subclass them |
 | `config/` package | Like `EventDriven/configs`, cleaner: `BaseConfig` / `FrozenBaseConfig` + Field descriptions; no WeakSet registry or vars table. `EngineConfig` first; sibling modules arrive per step |
 | `EventScheduler` | Holds and orders events (new heap-based scheduler; not a lift of old `EventDriven.eventScheduler`) |
 | `Journal` | Event-driven run notebook: event log, skip notes, daily snapshots. Distinct from simulator `RunJournal` |
@@ -235,7 +235,7 @@ The [audit checklist](../../../audits/2026-12-04/event-driven-build-2026-12-04/f
 | 4 | Foundation hardening | Error policy, read-only view, determinism and invariants |
 | 5 | Stock corporate events | Exact scripted quantity, basis and cash |
 | 6 | Strategy conversion and corporate data | Converted book and known split/dividend |
-| 7 | Data registry and run-owned option snapshots | 7A–7C: loader substitution, exact snapshots, cache isolation |
+| 7 | Data registry and run-owned option snapshots | **Done** — scripted 7A–7C + real ``OptionTimeseriesSource`` (see PLAN rev 21) |
 | 8 | Option selection, sizing, fills and review | 8A–8E: end-to-end cash, quantity, timing and review |
 | 9 | Option rolls, corporate policy and expiry | 9A–9D: linked outcomes, failure paths and forced-exit precedence |
 | 10 | Reporting and comparison | Document expected differences from legacy backtests |
