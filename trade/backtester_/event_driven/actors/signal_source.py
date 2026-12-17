@@ -27,7 +27,7 @@ from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_.event_driven.actors.base import RunContext, SignalSourceBase
 from trade.backtester_.event_driven.delay import PendingSignal, SignalDelayBag
 from trade.backtester_.event_driven.enums import Stage
-from trade.backtester_.event_driven.events import Event
+from trade.backtester_.event_driven.events import Event, SignalEvent
 from trade.backtester_.event_driven.ids import SignalID, StrategyKey
 from trade.backtester_.event_driven.market_data import MarketData
 from trade.backtester_.event_driven.portfolio import Portfolio
@@ -137,13 +137,13 @@ class BookSignalSource(SignalSourceBase):
         """Clear delayed signals for a fresh run."""
         self._delays.reset()
 
-    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[Event]]:
+    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[SignalEvent]]:
         """On SIGNALS: release due delayed first, then today's new decisions."""
         if stage is not Stage.SIGNALS:
             return None
         return self._signals_stage(ctx)
 
-    def _signals_stage(self, ctx: RunContext) -> Iterator[Event]:
+    def _signals_stage(self, ctx: RunContext) -> Iterator[SignalEvent]:
         """Two-pass generator: due delayed, then new (closes before opens each pass)."""
         ## Pass 1: delayed signals whose fill date is today.
         yield from self._emit_batch(self._delays.due(ctx.today), ctx)
@@ -222,7 +222,7 @@ class BookSignalSource(SignalSourceBase):
         self,
         items: List[PendingSignal],
         ctx: RunContext,
-    ) -> Iterator[Event]:
+    ) -> Iterator[SignalEvent]:
         """Delegate batch admission and ordering to the configured ``SignalRouting``."""
         return self._routing.route_batch(items, ctx)
 

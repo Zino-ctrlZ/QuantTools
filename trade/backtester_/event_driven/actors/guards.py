@@ -41,7 +41,7 @@ class WipeoutGuard(Actor):
         """WipeoutGuard reacts to ``Stage.SAFETY`` only."""
         return []
 
-    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[Event]]:
+    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[StopEvent]]:
         """Check equity on ``Stage.SAFETY`` and emit ``StopEvent`` on breach."""
         if stage is not Stage.SAFETY:
             return None
@@ -49,7 +49,7 @@ class WipeoutGuard(Actor):
             return None
         return self._trigger_wipeout(ctx)
 
-    def _trigger_wipeout(self, ctx: RunContext) -> Iterator[Event]:
+    def _trigger_wipeout(self, ctx: RunContext) -> Iterator[StopEvent]:
         """Log the wipeout and yield ``StopEvent`` for ``PortfolioManager`` and the engine."""
         logger.warning(
             "WipeoutGuard triggered equity=%s floor=%s date=%s",

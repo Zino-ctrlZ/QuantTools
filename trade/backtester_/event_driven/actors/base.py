@@ -9,7 +9,7 @@ Core Classes:
     RunContext: Re-exported from ``dataclasses.context``.
     PortfolioManagerBase: Steward role (fills, revalue, books).
     SignalSourceBase: Signal producer role.
-    OrderPlannerBase: Signal → order role.
+    RiskManagerBase: Signal → order role (stock default ``RiskManager``).
     BrokerBase: Order → fill role.
 """
 
@@ -67,8 +67,8 @@ class SignalSourceBase(Actor):
     """Role base for strategy → ``SignalEvent`` producers."""
 
 
-class OrderPlannerBase(Actor):
-    """Role base for ``SignalEvent`` → ``OrderEvent`` planners."""
+class RiskManagerBase(Actor):
+    """Role base for ``SignalEvent`` → ``OrderEvent`` (admit, size, emit)."""
 
 
 class BrokerBase(Actor):

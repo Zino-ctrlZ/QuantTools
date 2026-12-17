@@ -13,7 +13,7 @@ Core Classes:
 
 from __future__ import annotations
 
-from typing import Iterator, List, Optional, Type
+from typing import List, Type, Optional
 
 from trade.backtester_.event_driven.actors.base import Actor, RunContext
 from trade.backtester_.event_driven.corporate import CorporateEventSource, NoCorporateEvents
@@ -54,7 +54,7 @@ class CorporateEventActor(Actor):
         """No engine events yet — adjustments arrive in a later step."""
         return []
 
-    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[Event]]:
+    def on_stage(self, stage: Stage, ctx: RunContext) -> None:
         """Query the source on ``CORPORATE``; yield nothing until handlers exist.
 
         Args:
@@ -66,7 +66,7 @@ class CorporateEventActor(Actor):
             and still yield nothing until adjustment wiring lands.
         """
         if stage is not Stage.CORPORATE:
-            return None
+            return
         events = list(self._source.events_on(ctx.today))
         if not events:
             logger.debug(
@@ -74,7 +74,7 @@ class CorporateEventActor(Actor):
                 ctx.today.date(),
                 type(self._source).__name__,
             )
-            return None
+            return
         ## Comprehensive handlers deferred — do not invent portfolio mutations.
         logger.warning(
             "CorporateEventActor ignoring n=%s events on %s; "
@@ -82,4 +82,4 @@ class CorporateEventActor(Actor):
             len(events),
             ctx.today.date(),
         )
-        return None
+        return

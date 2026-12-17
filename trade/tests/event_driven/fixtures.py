@@ -20,13 +20,13 @@ import pandas as pd
 from trade.backtester_._strategy import StrategyBase, TradeDecision
 from trade.backtester_._types import SideInt
 from trade.backtester_.data import PTDataset
-from trade.backtester_.event_driven.data import ScriptedMarketDataSource
+from trade.backtester_.event_driven.data import ScriptedEquityMarketDataSource
 from trade.backtester_.event_driven.enums import PositionEffect
 from trade.backtester_.event_driven.ids import SignalID
 
 ## Harness default: copy strategy closes into both chain_spot and spot so A–G
 ## parity stays on the old fill numbers. Production accounting uses spot only.
-SCRIPT_ACCOUNTING_FACTORY = ScriptedMarketDataSource.from_strategies
+SCRIPT_ACCOUNTING_FACTORY = ScriptedEquityMarketDataSource.from_strategies
 
 
 def make_dataset(closes: list[float], ticker: str = "TEST") -> PTDataset:

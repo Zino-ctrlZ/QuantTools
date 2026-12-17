@@ -16,6 +16,10 @@ Core Modules:
     context: ``RunContext``.
     result: ``EventDrivenResult``.
     pipeline: ``PipelineSpec``.
+    timeseries: ``AtTimeBase``, ``AtTimeEquity``, ``AtTimeOption``, ``AtTimePosition``.
+    order_request: ``OrderRequest``.
+    new_position: ``NewPositionState``.
+    order: Cleaned picker ``Order`` / ``OrderData`` / ``Metrics`` / ``Scores``.
 """
 
 from __future__ import annotations
@@ -23,16 +27,26 @@ from __future__ import annotations
 from typing import Any
 
 __all__ = [
+    "AtTimeBase",
+    "AtTimeEquity",
+    "AtTimeOption",
+    "AtTimePosition",
     "CashEntry",
     "CorporateEvent",
     "Event",
     "EventDrivenResult",
     "FillEvent",
+    "Metrics",
+    "NewPositionState",
+    "Order",
+    "OrderData",
     "OrderEvent",
+    "OrderRequest",
     "PendingSignal",
     "PipelineSpec",
     "Position",
     "RunContext",
+    "Scores",
     "SignalEvent",
     "StopEvent",
     "validate_event",
@@ -41,6 +55,10 @@ __all__ = [
 
 def __getattr__(name: str) -> Any:
     """Load dataclass symbols on first access."""
+    if name in ("AtTimeBase", "AtTimeEquity", "AtTimeOption", "AtTimePosition"):
+        from trade.backtester_.event_driven.dataclasses import timeseries as _ts
+
+        return getattr(_ts, name)
     if name == "CashEntry":
         from trade.backtester_.event_driven.dataclasses.cash import CashEntry
 
@@ -73,6 +91,18 @@ def __getattr__(name: str) -> Any:
         from trade.backtester_.event_driven.dataclasses.result import EventDrivenResult
 
         return EventDrivenResult
+    if name == "OrderRequest":
+        from trade.backtester_.event_driven.dataclasses.order_request import OrderRequest
+
+        return OrderRequest
+    if name == "NewPositionState":
+        from trade.backtester_.event_driven.dataclasses.new_position import NewPositionState
+
+        return NewPositionState
+    if name in ("Order", "OrderData", "Metrics", "Scores"):
+        from trade.backtester_.event_driven.dataclasses import order as _order
+
+        return getattr(_order, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -6,7 +6,7 @@ Core Classes:
 
 from __future__ import annotations
 
-from typing import Dict, Iterator, List, Optional, Type
+from typing import Dict, List, Type
 
 from trade.backtester_.event_driven.actors.base import PortfolioManagerBase, RunContext
 from trade.backtester_.event_driven.actors.signal_source import StrategySync
@@ -43,7 +43,7 @@ class PortfolioManager(PortfolioManagerBase):
         Args:
             portfolio: Only portfolio this manager mutates.
             bars: Strategy bar view for bar indices on marks.
-            market_data: Run-owned closes for mark prices by ticker.
+            market_data: Run-owned closes for mark prices by TradeID.
             sync: Strategy open/close sync (from the signal source).
             missing_mark_policy: Carry last price forward with warning, or raise.
         """
@@ -57,13 +57,14 @@ class PortfolioManager(PortfolioManagerBase):
         """Handle fill events and wipeout stop events."""
         return [FillEvent, StopEvent]
 
-    def on_stage(self, stage: Stage, ctx: RunContext) -> Optional[Iterator[Event]]:
-        """REVALUE marks; END_OF_DAY checks books."""
+    def on_stage(self, stage: Stage, ctx: RunContext) -> None:
+        """REVALUE marks; END_OF_DAY checks books. Never emits events."""
         if stage is Stage.REVALUE:
             marks: Dict[StrategyKey, tuple[float, int]] = {}
             for key in list(self._portfolio.positions):
                 pos = self._portfolio.positions[key]
-                price = self._market_data.close(pos.ticker, ctx.today)
+                ## Section 3: look up by TradeID (ticker stays on the lot for display).
+                price = self._market_data.close(pos.trade_id, ctx.today)
                 index = self._bars.bar_index(key, ctx.today)
                 if price is None or index is None:
                     if self._missing_mark_policy is MissingMarkPolicy.RAISE:
@@ -79,14 +80,14 @@ class PortfolioManager(PortfolioManagerBase):
                 marks[key] = (float(price), int(index))
             if marks:
                 self._portfolio.mark(ctx.today, marks)
-            return None
+            return
         if stage is Stage.END_OF_DAY:
             self._portfolio.check_books()
-            return None
-        return None
+            return
+        return
 
-    def on_event(self, event: Event, ctx: RunContext) -> Optional[Iterator[Event]]:
-        """Apply a fill or flatten the book on a wipeout ``StopEvent``."""
+    def on_event(self, event: Event, ctx: RunContext) -> None:
+        """Apply a fill or flatten the book on a wipeout ``StopEvent``. Never emits."""
         if isinstance(event, StopEvent):
             open_keys = list(self._portfolio.positions)
             if open_keys:
@@ -94,9 +95,9 @@ class PortfolioManager(PortfolioManagerBase):
                 self._portfolio.close_all_prices(ctx.today, reason=CloseReason.WIPEOUT)
                 for key in open_keys:
                     self._sync.close_action(key, index=index_by_key[key])
-            return None
+            return
         if not isinstance(event, FillEvent):
-            return None
+            return
         key = StrategyKey(event.strategy_key)
         if event.direction is FillDirection.BUY:
             ## Strategy state first so entry_info sees the open; then books + trade row.
@@ -112,4 +113,4 @@ class PortfolioManager(PortfolioManagerBase):
             ## Book the close, then clear strategy state (matches ExecutionEngine).
             self._portfolio.apply_fill(event)
             self._sync.close_action(key, index=event.bar_index)
-        return None
+        return

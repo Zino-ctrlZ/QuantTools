@@ -35,15 +35,15 @@ from trade.backtester_.event_driven.actors.base import Actor, RunContext
 from trade.backtester_.event_driven.actors.broker import FillBroker
 from trade.backtester_.event_driven.actors.corporate import CorporateEventActor
 from trade.backtester_.event_driven.actors.guards import WipeoutGuard
-from trade.backtester_.event_driven.actors.order_planner import OrderPlanner
 from trade.backtester_.event_driven.actors.portfolio_manager import PortfolioManager
+from trade.backtester_.event_driven.actors.risk_manager import OrderPicker, RiskManager
 from trade.backtester_.event_driven.actors.signal_source import BookSignalSource, StrategySync
 from trade.backtester_.event_driven.cash import SharedCash, build_shared_cash
 from trade.backtester_.event_driven.config import EngineConfig
 from trade.backtester_.event_driven.corporate import CorporateEventSource, NoCorporateEvents
-from trade.backtester_.event_driven.data import BacktestMarketData, MarketDataSource
+from trade.backtester_.event_driven.data import BacktestMarketData, EquityMarketDataSource
 from trade.backtester_.event_driven.delay import SignalDelayBag
-from trade.backtester_.event_driven.enums import CloseReason, ErrorPolicy, Stage
+from trade.backtester_.event_driven.enums import CloseReason, ErrorPolicy, Product, Stage
 from trade.backtester_.event_driven.events import Event, StopEvent
 from trade.backtester_.event_driven.ids import StrategyKey
 from trade.backtester_.event_driven.journal import Journal
@@ -116,10 +116,8 @@ class EventDrivenBacktest:
         config: EngineConfig,
         pipeline: Optional[PipelineSpec] = None,
         *,
-        market_data_source: Optional[MarketDataSource] = None,
-        market_data_factory: Optional[
-            Callable[[Mapping[StrategyKey, StrategyBase]], MarketDataSource]
-        ] = None,
+        market_data_source: Optional[EquityMarketDataSource] = None,
+        market_data_factory: Optional[Callable[[Mapping[StrategyKey, StrategyBase]], EquityMarketDataSource]] = None,
         corporate_event_source: Optional[CorporateEventSource] = None,
     ) -> None:
         """Store book (or convertible source), config, and optional actor overrides.
@@ -139,7 +137,9 @@ class EventDrivenBacktest:
             market_data_factory: Optional factory called after strategies are
                 built (harness tests use this to copy strategy closes). When
                 both source and factory are None, ``BacktestMarketData`` builds
-                its default ``EquityTimeseriesSource``.
+                default ``EquityTimeseriesSource`` and
+                ``OptionTimeseriesSource``. Injected equity still gets the
+                default option source unless the caller replaces it on BMD.
             corporate_event_source: Optional corporate source. None →
                 ``NoCorporateEvents`` (empty; comprehensive handlers deferred).
         """
@@ -154,9 +154,7 @@ class EventDrivenBacktest:
         self._market_data_source = market_data_source
         self._market_data_factory = market_data_factory
         self._corporate_event_source: CorporateEventSource = (
-            corporate_event_source
-            if corporate_event_source is not None
-            else NoCorporateEvents()
+            corporate_event_source if corporate_event_source is not None else NoCorporateEvents()
         )
 
     def run(self) -> EventDrivenResult:
@@ -173,13 +171,9 @@ class EventDrivenBacktest:
         ## Series/source stay mutable until begin_run; unlock again when the walk ends.
         market_data.begin_run()
         try:
-            cash, portfolio, view, journal, sync, delays = self._build_portfolio_stack(
-                keys, strategies
-            )
+            cash, portfolio, view, journal, sync, delays = self._build_portfolio_stack(keys, strategies)
             pipeline = self._freeze_pipeline(
-                self._compose_actors(
-                    self._book, strategies, bars, market_data, portfolio, view, cash, sync, delays
-                )
+                self._compose_actors(self._book, strategies, bars, market_data, portfolio, view, cash, sync, delays)
             )
 
             scheduler = EventScheduler(validate_events=self.config.validate_events)
@@ -230,9 +224,7 @@ class EventDrivenBacktest:
             children = self._book.build()
         return {StrategyKey(key): child for key, child in children.items()}
 
-    def _resolve_start(
-        self, strategies: Mapping[StrategyKey, StrategyBase]
-    ) -> Optional[pd.Timestamp]:
+    def _resolve_start(self, strategies: Mapping[StrategyKey, StrategyBase]) -> Optional[pd.Timestamp]:
         """Pick the first trade date from config or the earliest strategy start."""
         if self.config.start_date is not None:
             return pd.Timestamp(to_datetime(self.config.start_date))
@@ -247,28 +239,37 @@ class EventDrivenBacktest:
         start: Optional[pd.Timestamp],
     ) -> BacktestMarketData:
         """Build run-owned market data (default equity source, or an injected one)."""
-        if self._market_data_factory is not None:
-            source = self._market_data_factory(strategies)
-            return BacktestMarketData(
-                source,
-                price_series=self.config.equity_price_series,
-            )
-        if self._market_data_source is not None:
-            return BacktestMarketData(
-                self._market_data_source,
-                price_series=self.config.equity_price_series,
-            )
         end_str = bars.calendar[-1].strftime("%Y-%m-%d") if len(bars.calendar) else None
         start_str = (
             start.strftime("%Y-%m-%d")
             if start is not None
             else (bars.calendar[0].strftime("%Y-%m-%d") if len(bars.calendar) else None)
         )
-        ## BacktestMarketData builds EquityTimeseriesSource on init when source is omitted.
+        ## Window + option_use_price always flow to BMD so the default
+        ## OptionTimeseriesSource can load packages even when equity is injected.
+        if self._market_data_factory is not None:
+            equity_source = self._market_data_factory(strategies)
+            return BacktestMarketData(
+                equity_source,
+                price_series=self.config.equity_price_series,
+                start=start_str,
+                end=end_str,
+                option_use_price=self.config.option_use_price,
+            )
+        if self._market_data_source is not None:
+            return BacktestMarketData(
+                self._market_data_source,
+                price_series=self.config.equity_price_series,
+                start=start_str,
+                end=end_str,
+                option_use_price=self.config.option_use_price,
+            )
+        ## BMD builds EquityTimeseriesSource + OptionTimeseriesSource when omitted.
         return BacktestMarketData(
             price_series=self.config.equity_price_series,
             start=start_str,
             end=end_str,
+            option_use_price=self.config.option_use_price,
         )
 
     def _build_portfolio_stack(
@@ -287,9 +288,7 @@ class EventDrivenBacktest:
             slippage_pct=self.config.slippage_pct,
         )
         ledger = TradeLedger()
-        portfolio = Portfolio(
-            cash, ledger, initial_capital=self.config.initial_cash, strategy_keys=keys
-        )
+        portfolio = Portfolio(cash, ledger, initial_capital=self.config.initial_cash, strategy_keys=keys)
         view = PortfolioView(portfolio)
         daily = ViewDayRecorder(keys, track_exposure=True)
         journal = Journal(daily)
@@ -345,6 +344,38 @@ class EventDrivenBacktest:
             sync.close_action(key, index=index_by_key[key])
         journal.replace_last_day(last, view)
 
+    def _default_order_picker(self, bars: MarketData) -> OrderPicker:
+        """Build the default ``OrderPicker`` from ``EngineConfig`` + calendar.
+
+        ``product=STOCK`` keeps a stock-only picker. ``product=OPTIONS`` turns
+        on scoring over the strategy calendar and passes ``config.scoring``.
+
+        Args:
+            bars: Loaded strategy bars (calendar bounds for scoring).
+
+        Returns:
+            Configured product-aware picker for the default ``RiskManager``.
+
+        Raises:
+            ValueError: Options product with an empty strategy calendar.
+        """
+        if self.config.product is Product.OPTIONS:
+            if len(bars.calendar) == 0:
+                raise ValueError("product=OPTIONS requires a non-empty strategy calendar")
+            picker = OrderPicker(
+                start_date=bars.calendar[0],
+                end_date=bars.calendar[-1],
+                scoring=self.config.scoring,
+            )
+            logger.info(
+                "default OrderPicker options_mode=scoring start=%s end=%s strategy=%s",
+                bars.calendar[0],
+                bars.calendar[-1],
+                self.config.scoring.strategy,
+            )
+            return picker
+        return OrderPicker()
+
     def _compose_actors(
         self,
         book: SystematicMultiAsset,
@@ -361,7 +392,9 @@ class EventDrivenBacktest:
 
         Only ``PortfolioManager`` receives the writable ``Portfolio``; every
         other actor receives the read-only ``PortfolioView``. Signals still use
-        ``bars``; fills and marks use ``market_data``.
+        ``bars``; fills and marks use ``market_data``. Default ``RiskManager``
+        takes ``product`` / ``scoring`` / ``fallback_to_stock`` from
+        ``EngineConfig``.
         """
         spec = self.pipeline_spec
         if spec is not None and spec.actors is not None:
@@ -386,9 +419,7 @@ class EventDrivenBacktest:
             )
         )
         routing = (
-            BookRouting(book, strategies, bars, view, cash)
-            if self._fixed_children is None
-            else DirectRouting(bars)
+            BookRouting(book, strategies, bars, view, cash) if self._fixed_children is None else DirectRouting(bars)
         )
         signal_source: Actor = (
             spec.signal_source
@@ -403,10 +434,20 @@ class EventDrivenBacktest:
                 routing=routing,
             )
         )
-        planner: Actor = (
-            spec.order_planner
-            if spec is not None and spec.order_planner is not None
-            else OrderPlanner(cash, view, bars)
+        risk: Actor = (
+            spec.risk_manager
+            if spec is not None and spec.risk_manager is not None
+            else RiskManager(
+                cash,
+                view,
+                bars,
+                market_data,
+                product=self.config.product,
+                picker=self._default_order_picker(bars),
+                option_commission_per_leg=self.config.option_commission_per_leg,
+                error_policy=self.config.error_policy,
+                fallback_to_stock=self.config.fallback_to_stock,
+            )
         )
         broker: Actor = (
             spec.broker
@@ -417,11 +458,12 @@ class EventDrivenBacktest:
                 market_data,
                 cash,
                 error_policy=self.config.error_policy,
+                option_commission_per_leg=self.config.option_commission_per_leg,
             )
         )
         guard: Actor = WipeoutGuard(view, wipeout_floor=self.config.wipeout_floor)
         extras = spec.extras if spec is not None else ()
-        actors = (corporate, manager, signal_source, planner, broker, guard) + tuple(extras)
+        actors = (corporate, manager, signal_source, risk, broker, guard) + tuple(extras)
         logger.info(
             "pipeline compose path=slots n=%s types=%s",
             len(actors),
@@ -479,9 +521,7 @@ class EventDrivenBacktest:
                 error=exc,
             )
             return
-        raise RuntimeError(
-            f"{actor_name} failed on {ts.date()} ({stage_or_event}, chain={chain}): {exc}"
-        ) from exc
+        raise RuntimeError(f"{actor_name} failed on {ts.date()} ({stage_or_event}, chain={chain}): {exc}") from exc
 
     def _run_stage(
         self,

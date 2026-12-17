@@ -7,8 +7,9 @@ from typing import Iterator, List, Optional, Type
 import pytest
 
 from trade.backtester_.event_driven import EngineConfig, EventDrivenBacktest, PipelineSpec
-from trade.backtester_.event_driven.actors.base import BrokerBase, PortfolioManagerBase, RunContext
+from trade.backtester_.event_driven.actors.base import BrokerBase, PortfolioManagerBase, RiskManagerBase, RunContext
 from trade.backtester_.event_driven.actors.portfolio_manager import PortfolioManager
+from trade.backtester_.event_driven.actors.risk_manager import RiskManager
 from trade.backtester_.event_driven.events import Event, OrderEvent
 from trade.tests.event_driven.cases import case_a
 from trade.tests.event_driven.fixtures import SCRIPT_ACCOUNTING_FACTORY, ScriptedStrategy, make_dataset
@@ -53,6 +54,11 @@ def test_pipeline_spec_rejects_wrong_role() -> None:
 def test_stock_default_is_portfolio_manager_base() -> None:
     """Stock portfolio manager subclasses the role base used by PipelineSpec."""
     assert issubclass(PortfolioManager, PortfolioManagerBase)
+
+
+def test_stock_default_risk_manager_is_role_base() -> None:
+    """Stock RiskManager subclasses the role base used by PipelineSpec."""
+    assert issubclass(RiskManager, RiskManagerBase)
 
 
 def test_case_a_with_default_and_empty_pipeline() -> None:

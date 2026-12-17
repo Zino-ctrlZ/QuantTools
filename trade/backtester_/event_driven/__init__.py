@@ -26,6 +26,7 @@ __all__ = [
     "EventDrivenBacktest",
     "EventDrivenResult",
     "MissingMarkPolicy",
+    "OptionUsePrice",
     "PipelineSpec",
     "PortfolioView",
     "as_book",
@@ -46,7 +47,12 @@ def __getattr__(name: str) -> Any:
         from trade.backtester_.event_driven.config import EngineConfig
 
         return EngineConfig
-    if name in ("EquityPriceSeries", "ErrorPolicy", "MissingMarkPolicy"):
+    if name in (
+        "EquityPriceSeries",
+        "ErrorPolicy",
+        "MissingMarkPolicy",
+        "OptionUsePrice",
+    ):
         from trade.backtester_.event_driven import enums as _enums
 
         return getattr(_enums, name)

@@ -22,8 +22,8 @@ from typing import Callable, Optional, Tuple, Union
 from trade.backtester_.event_driven.actors.base import (
     Actor,
     BrokerBase,
-    OrderPlannerBase,
     PortfolioManagerBase,
+    RiskManagerBase,
     SignalSourceBase,
 )
 from trade.helpers.Logging import setup_logger
@@ -32,7 +32,7 @@ logger = setup_logger(__name__)
 
 PortfolioManagerSlot = Union[PortfolioManagerBase, Callable[[], PortfolioManagerBase]]
 SignalSourceSlot = Union[SignalSourceBase, Callable[[], SignalSourceBase]]
-OrderPlannerSlot = Union[OrderPlannerBase, Callable[[], OrderPlannerBase]]
+RiskManagerSlot = Union[RiskManagerBase, Callable[[], RiskManagerBase]]
 BrokerSlot = Union[BrokerBase, Callable[[], BrokerBase]]
 ActorsSlot = Union[Tuple[Actor, ...], Callable[[], Tuple[Actor, ...]]]
 
@@ -110,15 +110,15 @@ class PipelineSpec:
     Attributes:
         portfolio_manager: Ready steward, or None for the stock default.
         signal_source: Ready signal source, or None for the stock default.
-        order_planner: Ready planner, or None for the stock default.
+        risk_manager: Ready signal→order actor, or None for the stock default.
         broker: Ready broker, or None for the stock default.
-        extras: Extra actors appended after the four core roles.
+        extras: Extra actors appended after the core roles.
         actors: When set, the full ordered crew; role slots are ignored.
     """
 
     portfolio_manager: Optional[PortfolioManagerSlot] = None
     signal_source: Optional[SignalSourceSlot] = None
-    order_planner: Optional[OrderPlannerSlot] = None
+    risk_manager: Optional[RiskManagerSlot] = None
     broker: Optional[BrokerSlot] = None
     extras: Tuple[Actor, ...] = ()
     actors: Optional[ActorsSlot] = None
@@ -137,8 +137,8 @@ class PipelineSpec:
         )
         object.__setattr__(
             self,
-            "order_planner",
-            _resolve_role(self.order_planner, OrderPlannerBase, "order_planner"),
+            "risk_manager",
+            _resolve_role(self.risk_manager, RiskManagerBase, "risk_manager"),
         )
         object.__setattr__(
             self,
@@ -150,11 +150,11 @@ class PipelineSpec:
             if not isinstance(extra, Actor):
                 raise ValueError(f"PipelineSpec.extras members must be Actor, got {type(extra)!r}")
         logger.info(
-            "PipelineSpec ready actors=%s pm=%s signal=%s planner=%s broker=%s extras=%s",
+            "PipelineSpec ready actors=%s pm=%s signal=%s risk=%s broker=%s extras=%s",
             None if self.actors is None else tuple(type(a).__name__ for a in self.actors),
             type(self.portfolio_manager).__name__ if self.portfolio_manager is not None else None,
             type(self.signal_source).__name__ if self.signal_source is not None else None,
-            type(self.order_planner).__name__ if self.order_planner is not None else None,
+            type(self.risk_manager).__name__ if self.risk_manager is not None else None,
             type(self.broker).__name__ if self.broker is not None else None,
             len(self.extras),
         )
